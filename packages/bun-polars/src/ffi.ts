@@ -39,6 +39,7 @@ export function resolveLibraryPath(): string {
 }
 
 const FFI_SYMBOLS = {
+  // Healthcheck, error channel & memory
   bp_version: {
     args: [FFIType.ptr, FFIType.ptr],
     returns: FFIType.i32,
@@ -67,6 +68,159 @@ const FFI_SYMBOLS = {
     args: [],
     returns: FFIType.i32,
   },
+
+  // I/O & construction
+  bp_scan_parquet: {
+    args: [FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_read_parquet: {
+    args: [FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_scan_csv: {
+    args: [FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_read_csv: {
+    args: [FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_read_ndjson: {
+    args: [FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_read_ipc: {
+    args: [FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_write_ipc: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.ptr],
+    returns: FFIType.i32,
+  },
+  bp_write_parquet: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.i32,
+  },
+  bp_sink_parquet: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.i32,
+  },
+  bp_df_empty: {
+    args: [],
+    returns: FFIType.u64,
+  },
+  bp_df_append_typed_col: {
+    args: [
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.u8,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+    ],
+    returns: FFIType.i32,
+  },
+  bp_df_append_binary_col: {
+    args: [
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.u8,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+    ],
+    returns: FFIType.i32,
+  },
+
+  // Execution, concat, metadata & inspection
+  bp_lf_collect: {
+    args: [FFIType.u64, FFIType.u8],
+    returns: FFIType.u64,
+  },
+  bp_df_lazy: {
+    args: [FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_df_concat: {
+    args: [FFIType.ptr, FFIType.u64, FFIType.u8],
+    returns: FFIType.u64,
+  },
+  bp_lf_concat: {
+    args: [FFIType.ptr, FFIType.u64, FFIType.u8],
+    returns: FFIType.u64,
+  },
+  bp_df_height: {
+    args: [FFIType.u64, FFIType.ptr],
+    returns: FFIType.i32,
+  },
+  bp_df_schema_json: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.ptr],
+    returns: FFIType.i32,
+  },
+  bp_df_slice: {
+    args: [FFIType.u64, FFIType.i64, FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_df_rows_json: {
+    args: [FFIType.u64, FFIType.i64, FFIType.u64, FFIType.ptr, FFIType.ptr],
+    returns: FFIType.i32,
+  },
+
+  // SQL & native scalar helpers
+  bp_sql_execute: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_df_with_hash64: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_df_with_unix_date: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
+
+  // Columnar export
+  bp_df_col_to_typed_array: {
+    args: [
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.ptr,
+      FFIType.ptr,
+      FFIType.ptr,
+      FFIType.ptr,
+      FFIType.ptr,
+    ],
+    returns: FFIType.i32,
+  },
+  bp_df_col_to_binary_buffers: {
+    args: [
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.ptr,
+      FFIType.ptr,
+      FFIType.ptr,
+      FFIType.ptr,
+      FFIType.ptr,
+      FFIType.ptr,
+      FFIType.ptr,
+    ],
+    returns: FFIType.i32,
+  },
 } as const;
 
 type NativeLib = ReturnType<typeof dlopen<typeof FFI_SYMBOLS>>;
@@ -81,24 +235,29 @@ export function getNativeLib(): NativeLib {
   return cachedLib;
 }
 
+const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
-/**
- * Invokes an FFI function that writes an owned `(ptr, len)` byte buffer into
- * out-parameters, copies the bytes into JS memory, and frees the Rust buffer.
- */
-export function readOwnedBytes(
-  fn: (outPtr: Pointer, outLen: Pointer) => number,
-): Uint8Array {
-  const lib = getNativeLib();
-  const outPtrBuf = new BigUint64Array(1);
-  const outLenBuf = new BigUint64Array(1);
+export function encodeUtf8(value: string): Uint8Array {
+  return textEncoder.encode(value);
+}
 
-  const status = fn(ptr(outPtrBuf), ptr(outLenBuf));
-  if (status !== 0) {
-    throw new Error(readLastError() || `FFI call failed with status ${status}`);
+export function encodeJson(value: unknown | undefined): Uint8Array {
+  if (value === undefined) {
+    return new Uint8Array(0);
   }
+  return textEncoder.encode(JSON.stringify(value));
+}
 
+export function bufPtr(buf: ArrayBufferView | null | undefined): Pointer | null {
+  if (!buf || buf.byteLength === 0) {
+    return null;
+  }
+  return ptr(buf);
+}
+
+export function copyAndFreeBytes(outPtrBuf: BigUint64Array, outLenBuf: BigUint64Array): Uint8Array {
+  const lib = getNativeLib();
   const rawPtr = Number(outPtrBuf[0]);
   const len = Number(outLenBuf[0]);
 
@@ -113,10 +272,28 @@ export function readOwnedBytes(
   }
 }
 
+export function readOwnedBytes(
+  fn: (outPtr: Pointer, outLen: Pointer) => number,
+): Uint8Array {
+  const outPtrBuf = new BigUint64Array(1);
+  const outLenBuf = new BigUint64Array(1);
+
+  const status = fn(ptr(outPtrBuf), ptr(outLenBuf));
+  if (status !== 0) {
+    throw new Error(readLastError() || `FFI call failed with status ${status}`);
+  }
+
+  return copyAndFreeBytes(outPtrBuf, outLenBuf);
+}
+
 export function readOwnedString(
   fn: (outPtr: Pointer, outLen: Pointer) => number,
 ): string {
   return textDecoder.decode(readOwnedBytes(fn));
+}
+
+export function decodeUtf8(bytes: Uint8Array): string {
+  return textDecoder.decode(bytes);
 }
 
 export function readLastError(): string {
@@ -129,17 +306,8 @@ export function readLastError(): string {
     return "";
   }
 
-  const rawPtr = Number(outPtrBuf[0]);
-  const len = Number(outLenBuf[0]);
-  if (rawPtr === 0 || len === 0) {
-    return "";
-  }
-
-  try {
-    return textDecoder.decode(new Uint8Array(toArrayBuffer(rawPtr as Pointer, 0, len)));
-  } finally {
-    lib.symbols.bp_free_bytes(rawPtr as Pointer, BigInt(len));
-  }
+  const bytes = copyAndFreeBytes(outPtrBuf, outLenBuf);
+  return bytes.byteLength > 0 ? textDecoder.decode(bytes) : "";
 }
 
 export function checkStatus(status: number, context: string): void {
@@ -147,4 +315,12 @@ export function checkStatus(status: number, context: string): void {
     const err = readLastError();
     throw new Error(err ? `${context}: ${err}` : `${context}: FFI status ${status}`);
   }
+}
+
+export function checkHandle(handle: bigint, context: string): bigint {
+  if (handle === 0n) {
+    const err = readLastError();
+    throw new Error(err ? `${context}: ${err}` : `${context}: returned null handle`);
+  }
+  return handle;
 }

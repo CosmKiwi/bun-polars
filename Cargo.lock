@@ -262,6 +262,8 @@ dependencies = [
  "cosmkiwi-spatial-core",
  "parking_lot",
  "polars",
+ "serde",
+ "serde_json",
  "slotmap",
 ]
 

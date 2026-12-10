@@ -13,4 +13,6 @@ crate-type = ["cdylib", "rlib"]
 cosmkiwi-spatial-core = { path = "../cosmkiwi-spatial-core", features = ["parallel"] }
 parking_lot = { workspace = true }
 polars = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 slotmap = { workspace = true }

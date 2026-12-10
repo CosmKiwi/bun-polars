@@ -1,0 +1,522 @@
+import { ptr } from "bun:ffi";
+import { Column } from "./column";
+import {
+  bufPtr,
+  checkHandle,
+  checkStatus,
+  encodeJson,
+  encodeUtf8,
+  getNativeLib,
+  readOwnedBytes,
+  readOwnedString,
+} from "./ffi";
+import { NativeHandle } from "./handle";
+import { LazyFrame, registerDataFrameFactory } from "./lazy-frame";
+import type {
+  ColumnInput,
+  ConcatOptions,
+  CsvOptions,
+  DType,
+  Hash64Options,
+  NullableTypedArrayInput,
+  NumericTypedArray,
+  ReadParquetOptions,
+  SchemaField,
+  UnixDateFormat,
+  WriteParquetOptions,
+} from "./types";
+
+const DTYPE_U8 = 1;
+const DTYPE_U16 = 2;
+const DTYPE_U32 = 3;
+const DTYPE_U64 = 4;
+const DTYPE_I8 = 5;
+const DTYPE_I16 = 6;
+const DTYPE_I32 = 7;
+const DTYPE_I64 = 8;
+const DTYPE_F32 = 9;
+const DTYPE_F64 = 10;
+const DTYPE_BOOL = 11;
+
+function typedArrayDtypeTag(arr: NumericTypedArray): number {
+  if (arr instanceof Uint8Array) return DTYPE_U8;
+  if (arr instanceof Uint16Array) return DTYPE_U16;
+  if (arr instanceof Uint32Array) return DTYPE_U32;
+  if (arr instanceof BigUint64Array) return DTYPE_U64;
+  if (arr instanceof Int8Array) return DTYPE_I8;
+  if (arr instanceof Int16Array) return DTYPE_I16;
+  if (arr instanceof Int32Array) return DTYPE_I32;
+  if (arr instanceof BigInt64Array) return DTYPE_I64;
+  if (arr instanceof Float32Array) return DTYPE_F32;
+  if (arr instanceof Float64Array) return DTYPE_F64;
+  throw new Error("Unsupported TypedArray instance");
+}
+
+function isTypedArray(value: unknown): value is NumericTypedArray {
+  return ArrayBuffer.isView(value) && !(value instanceof DataView);
+}
+
+function isNullableTypedInput(value: unknown): value is NullableTypedArrayInput {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    "data" in value &&
+    isTypedArray((value as NullableTypedArrayInput).data)
+  );
+}
+
+function appendColumnInput(dfHandle: bigint, name: string, input: ColumnInput): void {
+  const lib = getNativeLib();
+  const nameBytes = encodeUtf8(name);
+
+  if (isTypedArray(input)) {
+    const tag = typedArrayDtypeTag(input);
+    const bytes = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+    const status = lib.symbols.bp_df_append_typed_col(
+      dfHandle,
+      bufPtr(nameBytes),
+      BigInt(nameBytes.byteLength),
+      tag,
+      bufPtr(bytes),
+      BigInt(bytes.byteLength),
+      BigInt(input.length),
+      null,
+      0n,
+    );
+    checkStatus(status, `fromColumns("${name}")`);
+    return;
+  }
+
+  if (isNullableTypedInput(input)) {
+    const tag = typedArrayDtypeTag(input.data);
+    const bytes = new Uint8Array(
+      input.data.buffer,
+      input.data.byteOffset,
+      input.data.byteLength,
+    );
+    const val = input.validity;
+    const status = lib.symbols.bp_df_append_typed_col(
+      dfHandle,
+      bufPtr(nameBytes),
+      BigInt(nameBytes.byteLength),
+      tag,
+      bufPtr(bytes),
+      BigInt(bytes.byteLength),
+      BigInt(input.data.length),
+      bufPtr(val),
+      BigInt(val?.byteLength ?? 0),
+    );
+    checkStatus(status, `fromColumns("${name}")`);
+    return;
+  }
+
+  if (!Array.isArray(input)) {
+    throw new Error(`Unsupported column input for "${name}"`);
+  }
+
+  const len = input.length;
+  const firstNonNull = input.find((v) => v !== null && v !== undefined);
+
+  if (firstNonNull === undefined || typeof firstNonNull === "number") {
+    const data = new Float64Array(len);
+    let hasNull = false;
+    const validity = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      const v = input[i];
+      if (v === null || v === undefined) {
+        hasNull = true;
+        validity[i] = 0;
+      } else {
+        data[i] = Number(v);
+        validity[i] = 1;
+      }
+    }
+    const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    const status = lib.symbols.bp_df_append_typed_col(
+      dfHandle,
+      bufPtr(nameBytes),
+      BigInt(nameBytes.byteLength),
+      DTYPE_F64,
+      bufPtr(bytes),
+      BigInt(bytes.byteLength),
+      BigInt(len),
+      hasNull ? bufPtr(validity) : null,
+      hasNull ? BigInt(len) : 0n,
+    );
+    checkStatus(status, `fromColumns("${name}")`);
+    return;
+  }
+
+  if (typeof firstNonNull === "bigint") {
+    const data = new BigInt64Array(len);
+    let hasNull = false;
+    const validity = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      const v = input[i];
+      if (v === null || v === undefined) {
+        hasNull = true;
+        validity[i] = 0;
+      } else {
+        data[i] = BigInt(v as bigint);
+        validity[i] = 1;
+      }
+    }
+    const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    const status = lib.symbols.bp_df_append_typed_col(
+      dfHandle,
+      bufPtr(nameBytes),
+      BigInt(nameBytes.byteLength),
+      DTYPE_I64,
+      bufPtr(bytes),
+      BigInt(bytes.byteLength),
+      BigInt(len),
+      hasNull ? bufPtr(validity) : null,
+      hasNull ? BigInt(len) : 0n,
+    );
+    checkStatus(status, `fromColumns("${name}")`);
+    return;
+  }
+
+  if (typeof firstNonNull === "boolean") {
+    const data = new Uint8Array(len);
+    let hasNull = false;
+    const validity = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      const v = input[i];
+      if (v === null || v === undefined) {
+        hasNull = true;
+        validity[i] = 0;
+      } else {
+        data[i] = v ? 1 : 0;
+        validity[i] = 1;
+      }
+    }
+    const status = lib.symbols.bp_df_append_typed_col(
+      dfHandle,
+      bufPtr(nameBytes),
+      BigInt(nameBytes.byteLength),
+      DTYPE_BOOL,
+      bufPtr(data),
+      BigInt(len),
+      BigInt(len),
+      hasNull ? bufPtr(validity) : null,
+      hasNull ? BigInt(len) : 0n,
+    );
+    checkStatus(status, `fromColumns("${name}")`);
+    return;
+  }
+
+  if (typeof firstNonNull === "string" || firstNonNull instanceof Uint8Array) {
+    const isUtf8 = typeof firstNonNull === "string";
+    const chunks: Uint8Array[] = new Array(len);
+    const offsets = new Uint32Array(len + 1);
+    const validity = new Uint8Array(len);
+    let hasNull = false;
+    let totalBytes = 0;
+
+    for (let i = 0; i < len; i++) {
+      const v = input[i];
+      if (v === null || v === undefined) {
+        hasNull = true;
+        validity[i] = 0;
+        chunks[i] = new Uint8Array(0);
+      } else {
+        const bytes = isUtf8 ? encodeUtf8(v as string) : (v as Uint8Array);
+        validity[i] = 1;
+        chunks[i] = bytes;
+        totalBytes += bytes.byteLength;
+      }
+      offsets[i + 1] = totalBytes;
+    }
+
+    const packed = new Uint8Array(totalBytes);
+    let cursor = 0;
+    for (let i = 0; i < len; i++) {
+      const chunk = chunks[i];
+      if (chunk.byteLength > 0) {
+        packed.set(chunk, cursor);
+        cursor += chunk.byteLength;
+      }
+    }
+
+    const status = lib.symbols.bp_df_append_binary_col(
+      dfHandle,
+      bufPtr(nameBytes),
+      BigInt(nameBytes.byteLength),
+      isUtf8 ? 1 : 0,
+      bufPtr(offsets),
+      BigInt(offsets.length),
+      bufPtr(packed),
+      BigInt(packed.byteLength),
+      hasNull ? bufPtr(validity) : null,
+      hasNull ? BigInt(len) : 0n,
+    );
+    checkStatus(status, `fromColumns("${name}")`);
+    return;
+  }
+
+  throw new Error(`Unsupported element type in column "${name}"`);
+}
+
+export class DataFrame extends NativeHandle {
+  /** @internal */
+  static fromHandle(handle: bigint): DataFrame {
+    return new DataFrame(handle);
+  }
+
+  /** @internal */
+  get rawHandle(): bigint {
+    return this.handle;
+  }
+
+  static scanParquet(path: string): LazyFrame {
+    return LazyFrame.scanParquet(path);
+  }
+
+  static scanCsv(path: string, opts?: CsvOptions): LazyFrame {
+    return LazyFrame.scanCsv(path, opts);
+  }
+
+  static readParquet(path: string, opts?: ReadParquetOptions): DataFrame {
+    const lib = getNativeLib();
+    const pathBytes = encodeUtf8(path);
+    const optsBytes = encodeJson(opts);
+    const h = lib.symbols.bp_read_parquet(
+      bufPtr(pathBytes),
+      BigInt(pathBytes.byteLength),
+      bufPtr(optsBytes),
+      BigInt(optsBytes.byteLength),
+    );
+    return new DataFrame(checkHandle(h, `DataFrame.readParquet("${path}")`));
+  }
+
+  static readCsv(path: string, opts?: CsvOptions): DataFrame {
+    const lib = getNativeLib();
+    const pathBytes = encodeUtf8(path);
+    const optsBytes = encodeJson(opts);
+    const h = lib.symbols.bp_read_csv(
+      bufPtr(pathBytes),
+      BigInt(pathBytes.byteLength),
+      bufPtr(optsBytes),
+      BigInt(optsBytes.byteLength),
+    );
+    return new DataFrame(checkHandle(h, `DataFrame.readCsv("${path}")`));
+  }
+
+  static readNdjson(input: Uint8Array | string): DataFrame {
+    const lib = getNativeLib();
+    const bytes = typeof input === "string" ? encodeUtf8(input) : input;
+    const h = lib.symbols.bp_read_ndjson(bufPtr(bytes), BigInt(bytes.byteLength));
+    return new DataFrame(checkHandle(h, "DataFrame.readNdjson"));
+  }
+
+  static readIpc(bytes: Uint8Array): DataFrame {
+    const lib = getNativeLib();
+    const h = lib.symbols.bp_read_ipc(bufPtr(bytes), BigInt(bytes.byteLength));
+    return new DataFrame(checkHandle(h, "DataFrame.readIpc"));
+  }
+
+  static fromColumns(record: Record<string, ColumnInput>): DataFrame {
+    const lib = getNativeLib();
+    const h = checkHandle(lib.symbols.bp_df_empty(), "DataFrame.fromColumns");
+    const df = new DataFrame(h);
+    try {
+      for (const [name, colInput] of Object.entries(record)) {
+        appendColumnInput(df.handle, name, colInput);
+      }
+      return df;
+    } catch (err) {
+      df.dispose();
+      throw err;
+    }
+  }
+
+  static concat(dfs: readonly DataFrame[], opts?: ConcatOptions): DataFrame {
+    if (dfs.length === 0) {
+      throw new Error("DataFrame.concat requires at least one DataFrame");
+    }
+    const lib = getNativeLib();
+    const handles = new BigUint64Array(dfs.length);
+    for (let i = 0; i < dfs.length; i++) {
+      handles[i] = dfs[i].rawHandle;
+    }
+    const howTag = opts?.how === "diagonal" ? 1 : 0;
+    const h = lib.symbols.bp_df_concat(bufPtr(handles), BigInt(handles.length), howTag);
+    return new DataFrame(checkHandle(h, "DataFrame.concat"));
+  }
+
+  get height(): number {
+    const lib = getNativeLib();
+    const outHeight = new BigUint64Array(1);
+    const status = lib.symbols.bp_df_height(this.handle, ptr(outHeight));
+    checkStatus(status, "DataFrame.height");
+    return Number(outHeight[0]);
+  }
+
+  get schemaFields(): SchemaField[] {
+    const lib = getNativeLib();
+    const json = readOwnedString((outPtr, outLen) =>
+      lib.symbols.bp_df_schema_json(this.handle, outPtr, outLen),
+    );
+    return JSON.parse(json) as SchemaField[];
+  }
+
+  get columns(): string[] {
+    return this.schemaFields.map((f) => f.name);
+  }
+
+  get schema(): Record<string, DType> {
+    const out: Record<string, DType> = {};
+    for (const field of this.schemaFields) {
+      out[field.name] = field.dtype;
+    }
+    return out;
+  }
+
+  /** Converts this `DataFrame` into a `LazyFrame` without disposing the original. */
+  lazy(): LazyFrame {
+    const lib = getNativeLib();
+    const h = lib.symbols.bp_df_lazy(this.handle);
+    return LazyFrame.fromHandle(checkHandle(h, "DataFrame.lazy"));
+  }
+
+  /**
+   * Executes a Polars SQL query against `self` (plus any named lookup/join frames)
+   * and returns the materialized `DataFrame`.
+   */
+  sql(query: string, tables?: Record<string, DataFrame | LazyFrame>): DataFrame {
+    const lib = getNativeLib();
+    const queryBytes = encodeUtf8(query);
+    const tableRefs = tables
+      ? Object.entries(tables).map(([name, frame]) => ({
+          name,
+          handle: frame.rawHandle.toString(),
+        }))
+      : undefined;
+    const tablesBytes = encodeJson(tableRefs);
+
+    const lfHandle = checkHandle(
+      lib.symbols.bp_sql_execute(
+        this.handle,
+        bufPtr(queryBytes),
+        BigInt(queryBytes.byteLength),
+        bufPtr(tablesBytes),
+        BigInt(tablesBytes.byteLength),
+      ),
+      "DataFrame.sql",
+    );
+    using lf = LazyFrame.fromHandle(lfHandle);
+    return lf.collect();
+  }
+
+  /**
+   * Computes an FNV-1a 64-bit hash across one or more columns directly on Arrow
+   * buffers in Rust, returning a new `DataFrame` with `target` (`UInt64`).
+   */
+  withHash64(sources: string[], target: string, opts?: Hash64Options): DataFrame {
+    const lib = getNativeLib();
+    const payload = encodeJson({
+      sources,
+      target,
+      separator: opts?.separator,
+      nullSentinel: opts?.nullSentinel,
+    });
+    const h = lib.symbols.bp_df_with_hash64(
+      this.handle,
+      bufPtr(payload),
+      BigInt(payload.byteLength),
+    );
+    return new DataFrame(checkHandle(h, "DataFrame.withHash64"));
+  }
+
+  /**
+   * Converts an epoch timestamp, `Date`, or ISO-8601 string column into `UInt32`
+   * `YYYYMMDD` or `(year << 4) | month` bit-packed values.
+   */
+  withUnixDate(source: string, target: string, format: UnixDateFormat): DataFrame {
+    const lib = getNativeLib();
+    const payload = encodeJson({ source, target, format });
+    const h = lib.symbols.bp_df_with_unix_date(
+      this.handle,
+      bufPtr(payload),
+      BigInt(payload.byteLength),
+    );
+    return new DataFrame(checkHandle(h, "DataFrame.withUnixDate"));
+  }
+
+  writeParquet(path: string, opts?: WriteParquetOptions): void {
+    const lib = getNativeLib();
+    const pathBytes = encodeUtf8(path);
+    const optsBytes = encodeJson(opts);
+    const status = lib.symbols.bp_write_parquet(
+      this.handle,
+      bufPtr(pathBytes),
+      BigInt(pathBytes.byteLength),
+      bufPtr(optsBytes),
+      BigInt(optsBytes.byteLength),
+    );
+    checkStatus(status, `DataFrame.writeParquet("${path}")`);
+  }
+
+  writeIpc(): Uint8Array {
+    const lib = getNativeLib();
+    return readOwnedBytes((outPtr, outLen) =>
+      lib.symbols.bp_write_ipc(this.handle, outPtr, outLen),
+    );
+  }
+
+  slice(offset: number, len: number): DataFrame {
+    const lib = getNativeLib();
+    const h = lib.symbols.bp_df_slice(this.handle, BigInt(offset), BigInt(len));
+    return new DataFrame(checkHandle(h, "DataFrame.slice"));
+  }
+
+  rows(offset = 0, len?: number): Record<string, unknown>[] {
+    const lib = getNativeLib();
+    const count = len ?? this.height;
+    const json = readOwnedString((outPtr, outLen) =>
+      lib.symbols.bp_df_rows_json(this.handle, BigInt(offset), BigInt(count), outPtr, outLen),
+    );
+    return JSON.parse(json) as Record<string, unknown>[];
+  }
+
+  row(idx: number): Record<string, unknown> {
+    const rows = this.rows(idx, 1);
+    if (rows.length === 0) {
+      throw new RangeError(`Row index ${idx} out of bounds (height=${this.height})`);
+    }
+    return rows[0];
+  }
+
+  getColumn(name: string): Column {
+    const field = this.schemaFields.find((f) => f.name === name);
+    if (!field) {
+      throw new Error(`Column "${name}" not found in DataFrame`);
+    }
+    return new Column(field.name, field.dtype, () => this.handle);
+  }
+
+  /**
+   * Yields sliced `DataFrame` batches of up to `batchSize` rows so binary packers
+   * can stream large tables with bounded memory. Each yielded batch is automatically
+   * disposed on the next iteration if not already disposed by the caller.
+   */
+  *iterBatches(batchSize: number): Generator<DataFrame, void, void> {
+    if (!Number.isInteger(batchSize) || batchSize <= 0) {
+      throw new RangeError(`batchSize must be a positive integer, got ${batchSize}`);
+    }
+    const total = this.height;
+    for (let offset = 0; offset < total; offset += batchSize) {
+      const len = Math.min(batchSize, total - offset);
+      const batch = this.slice(offset, len);
+      try {
+        yield batch;
+      } finally {
+        batch.dispose();
+      }
+    }
+  }
+}
+
+registerDataFrameFactory((handle) => DataFrame.fromHandle(handle));

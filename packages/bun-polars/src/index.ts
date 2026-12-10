@@ -1,6 +1,10 @@
 import { checkStatus, getNativeLib, readOwnedString } from "./ffi";
 
+export { Column } from "./column";
+export { DataFrame } from "./data-frame";
 export { NativeHandle } from "./handle";
+export { LazyFrame } from "./lazy-frame";
+export type * from "./types";
 
 /** Returns the native `bun-polars-ffi` crate version. */
 export function nativeVersion(): string {

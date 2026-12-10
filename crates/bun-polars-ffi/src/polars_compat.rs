@@ -4,7 +4,14 @@
 //! interactions live in this module so upstream Polars breaking changes are
 //! localized to a single file.
 
+use std::fs::File;
+use std::io::Cursor;
+use std::path::PathBuf;
+use std::sync::Arc;
+
 use polars::prelude::*;
+use polars::sql::SQLContext;
+use serde::{Deserialize, Serialize};
 
 /// Returns the resolved `polars` crate version captured at build time.
 pub const fn polars_version() -> &'static str {
@@ -15,4 +22,302 @@ pub const fn polars_version() -> &'static str {
 pub fn smoke_dataframe_height() -> Result<usize, String> {
     let df = DataFrame::empty();
     Ok(df.height())
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadParquetOpts {
+    pub n_rows: Option<usize>,
+    pub columns: Option<Vec<String>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CsvOpts {
+    pub separator: Option<String>,
+    pub has_header: Option<bool>,
+    pub infer_schema_length: Option<usize>,
+    pub ignore_errors: Option<bool>,
+    pub n_rows: Option<usize>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteParquetOpts {
+    pub compression: Option<String>,
+    pub compression_level: Option<i32>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SchemaField {
+    pub name: String,
+    pub dtype: String,
+}
+
+fn parse_parquet_compression(opts: &WriteParquetOpts) -> Result<ParquetCompression, String> {
+    match opts
+        .compression
+        .as_deref()
+        .unwrap_or("zstd")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "uncompressed" | "none" => Ok(ParquetCompression::Uncompressed),
+        "snappy" => Ok(ParquetCompression::Snappy),
+        "lz4" | "lz4raw" => Ok(ParquetCompression::Lz4Raw),
+        "gzip" => Ok(ParquetCompression::Gzip(None)),
+        "zstd" => Ok(ParquetCompression::Zstd(None)),
+        other => Err(format!("unsupported parquet compression: {other}")),
+    }
+}
+
+pub fn scan_parquet(path: &str) -> Result<LazyFrame, String> {
+    LazyFrame::scan_parquet(PlRefPath::new(path), ScanArgsParquet::default())
+        .map_err(|e| e.to_string())
+}
+
+pub fn read_parquet(path: &str, opts: &ReadParquetOpts) -> Result<DataFrame, String> {
+    let file = File::open(path).map_err(|e| format!("failed to open parquet '{path}': {e}"))?;
+    let mut reader = ParquetReader::new(file);
+    if let Some(n) = opts.n_rows {
+        reader = reader.with_slice(Some((0, n)));
+    }
+    if let Some(cols) = &opts.columns {
+        reader = reader.with_columns(Some(cols.clone()));
+    }
+    reader.finish().map_err(|e| e.to_string())
+}
+
+pub fn scan_csv(path: &str, opts: &CsvOpts) -> Result<LazyFrame, String> {
+    let mut reader = LazyCsvReader::new(PlRefPath::new(path));
+    if let Some(sep) = &opts.separator {
+        let b = sep
+            .as_bytes()
+            .first()
+            .copied()
+            .ok_or_else(|| "CSV separator cannot be empty".to_string())?;
+        reader = reader.with_separator(b);
+    }
+    if let Some(has_header) = opts.has_header {
+        reader = reader.with_has_header(has_header);
+    }
+    if let Some(len) = opts.infer_schema_length {
+        reader = reader.with_infer_schema_length(Some(len));
+    }
+    if let Some(ignore) = opts.ignore_errors {
+        reader = reader.with_ignore_errors(ignore);
+    }
+    if let Some(n) = opts.n_rows {
+        reader = reader.with_n_rows(Some(n));
+    }
+    reader.finish().map_err(|e| e.to_string())
+}
+
+pub fn read_csv(path: &str, opts: &CsvOpts) -> Result<DataFrame, String> {
+    let mut parse_opts = CsvParseOptions::default();
+    if let Some(sep) = &opts.separator {
+        let b = sep
+            .as_bytes()
+            .first()
+            .copied()
+            .ok_or_else(|| "CSV separator cannot be empty".to_string())?;
+        parse_opts = parse_opts.with_separator(b);
+    }
+    let mut read_opts = CsvReadOptions::default()
+        .with_parse_options(parse_opts)
+        .with_has_header(opts.has_header.unwrap_or(true))
+        .with_ignore_errors(opts.ignore_errors.unwrap_or(false))
+        .with_n_rows(opts.n_rows);
+    if let Some(len) = opts.infer_schema_length {
+        read_opts = read_opts.with_infer_schema_length(Some(len));
+    }
+    read_opts
+        .try_into_reader_with_file_path(Some(PathBuf::from(path)))
+        .map_err(|e| e.to_string())?
+        .finish()
+        .map_err(|e| e.to_string())
+}
+
+pub fn read_ndjson(bytes: &[u8]) -> Result<DataFrame, String> {
+    JsonReader::new(Cursor::new(bytes))
+        .with_json_format(JsonFormat::JsonLines)
+        .finish()
+        .map_err(|e| e.to_string())
+}
+
+pub fn read_ipc(bytes: &[u8]) -> Result<DataFrame, String> {
+    IpcReader::new(Cursor::new(bytes))
+        .finish()
+        .map_err(|e| e.to_string())
+}
+
+pub fn write_ipc(df: &mut DataFrame) -> Result<Vec<u8>, String> {
+    let mut buf = Vec::new();
+    IpcWriter::new(&mut buf)
+        .finish(df)
+        .map_err(|e| e.to_string())?;
+    Ok(buf)
+}
+
+pub fn write_parquet(
+    df: &mut DataFrame,
+    path: &str,
+    opts: &WriteParquetOpts,
+) -> Result<(), String> {
+    let compression = parse_parquet_compression(opts)?;
+    let file = File::create(path).map_err(|e| format!("failed to create parquet '{path}': {e}"))?;
+    ParquetWriter::new(file)
+        .with_compression(compression)
+        .finish(df)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+pub fn sink_parquet(lf: LazyFrame, path: &str, opts: &WriteParquetOpts) -> Result<(), String> {
+    let compression = parse_parquet_compression(opts)?;
+    let write_opts = ParquetWriteOptions {
+        compression,
+        ..Default::default()
+    };
+    let dest = SinkDestination::File {
+        target: SinkTarget::Path(PlRefPath::new(path)),
+    };
+    let format = FileWriteFormat::Parquet(Arc::new(write_opts));
+    lf.sink(dest, format, UnifiedSinkArgs::default())
+        .map_err(|e| e.to_string())?
+        .collect_with_engine(Engine::Streaming)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+pub fn collect_lazy(lf: LazyFrame, streaming: bool) -> Result<DataFrame, String> {
+    if streaming {
+        lf.with_streaming(true)
+            .collect()
+            .map_err(|e| e.to_string())
+    } else {
+        lf.collect().map_err(|e| e.to_string())
+    }
+}
+
+pub fn concat_lazy(lfs: Vec<LazyFrame>, diagonal: bool) -> Result<LazyFrame, String> {
+    if lfs.is_empty() {
+        return Err("concat requires at least one frame".to_string());
+    }
+    let args = UnionArgs {
+        diagonal,
+        ..Default::default()
+    };
+    concat(lfs, args).map_err(|e| e.to_string())
+}
+
+pub fn concat_dfs(dfs: Vec<DataFrame>, diagonal: bool) -> Result<DataFrame, String> {
+    if dfs.is_empty() {
+        return Err("concat requires at least one DataFrame".to_string());
+    }
+    let lfs: Vec<LazyFrame> = dfs.into_iter().map(IntoLazy::lazy).collect();
+    concat_lazy(lfs, diagonal)?.collect().map_err(|e| e.to_string())
+}
+
+pub fn sql_execute(
+    self_lf: LazyFrame,
+    named_tables: Vec<(String, LazyFrame)>,
+    query: &str,
+) -> Result<LazyFrame, String> {
+    let mut ctx = SQLContext::new();
+    ctx.register("self", self_lf);
+    for (name, lf) in named_tables {
+        ctx.register(&name, lf);
+    }
+    ctx.execute(query).map_err(|e| e.to_string())
+}
+
+pub fn schema_fields(df: &DataFrame) -> Vec<SchemaField> {
+    df.columns()
+        .iter()
+        .map(|col| SchemaField {
+            name: col.name().to_string(),
+            dtype: format_dtype(col.dtype()),
+        })
+        .collect()
+}
+
+pub fn format_dtype(dt: &DataType) -> String {
+    match dt {
+        DataType::Boolean => "Boolean".to_string(),
+        DataType::UInt8 => "UInt8".to_string(),
+        DataType::UInt16 => "UInt16".to_string(),
+        DataType::UInt32 => "UInt32".to_string(),
+        DataType::UInt64 => "UInt64".to_string(),
+        DataType::Int8 => "Int8".to_string(),
+        DataType::Int16 => "Int16".to_string(),
+        DataType::Int32 => "Int32".to_string(),
+        DataType::Int64 => "Int64".to_string(),
+        DataType::Float32 => "Float32".to_string(),
+        DataType::Float64 => "Float64".to_string(),
+        DataType::String => "String".to_string(),
+        DataType::Binary => "Binary".to_string(),
+        DataType::Date => "Date".to_string(),
+        DataType::Null => "Null".to_string(),
+        DataType::List(inner) => format!("List({})", format_dtype(inner)),
+        other => format!("{other}"),
+    }
+}
+
+/// Converts a slice of rows into a JSON array of objects, safely handling
+/// `Binary`, `List`, `Null`, and 64-bit integers without throwing.
+pub fn rows_to_json(df: &DataFrame, offset: i64, len: usize) -> Result<String, String> {
+    let sliced = df.slice(offset, len);
+    let height = sliced.height();
+    let cols = sliced.columns();
+    let mut rows = Vec::with_capacity(height);
+
+    for r in 0..height {
+        let mut obj = serde_json::Map::with_capacity(cols.len());
+        for col in cols {
+            let val = col.get(r).map_err(|e| e.to_string())?;
+            obj.insert(col.name().to_string(), any_value_to_json(&val));
+        }
+        rows.push(serde_json::Value::Object(obj));
+    }
+
+    serde_json::to_string(&rows).map_err(|e| e.to_string())
+}
+
+fn any_value_to_json(val: &AnyValue<'_>) -> serde_json::Value {
+    match val {
+        AnyValue::Null => serde_json::Value::Null,
+        AnyValue::Boolean(b) => serde_json::Value::Bool(*b),
+        AnyValue::Int8(v) => serde_json::Value::from(*v),
+        AnyValue::Int16(v) => serde_json::Value::from(*v),
+        AnyValue::Int32(v) => serde_json::Value::from(*v),
+        AnyValue::Int64(v) => serde_json::Value::from(*v),
+        AnyValue::UInt8(v) => serde_json::Value::from(*v),
+        AnyValue::UInt16(v) => serde_json::Value::from(*v),
+        AnyValue::UInt32(v) => serde_json::Value::from(*v),
+        AnyValue::UInt64(v) => serde_json::Value::from(*v),
+        AnyValue::Float32(v) => serde_json::Number::from_f64(*v as f64)
+            .map(serde_json::Value::Number)
+            .unwrap_or(serde_json::Value::Null),
+        AnyValue::Float64(v) => serde_json::Number::from_f64(*v)
+            .map(serde_json::Value::Number)
+            .unwrap_or(serde_json::Value::Null),
+        AnyValue::String(s) => serde_json::Value::String((*s).to_string()),
+        AnyValue::StringOwned(s) => serde_json::Value::String(s.to_string()),
+        AnyValue::Binary(b) => serde_json::Value::Array(
+            b.iter().map(|byte| serde_json::Value::from(*byte)).collect(),
+        ),
+        AnyValue::BinaryOwned(b) => serde_json::Value::Array(
+            b.iter().map(|byte| serde_json::Value::from(*byte)).collect(),
+        ),
+        AnyValue::List(s) => {
+            let mut items = Vec::with_capacity(s.len());
+            for i in 0..s.len() {
+                let item = s.get(i).unwrap_or(AnyValue::Null);
+                items.push(any_value_to_json(&item));
+            }
+            serde_json::Value::Array(items)
+        }
+        other => serde_json::Value::String(other.to_string()),
+    }
 }

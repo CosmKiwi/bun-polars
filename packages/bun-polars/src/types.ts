@@ -1,0 +1,100 @@
+export type DType =
+  | "Boolean"
+  | "UInt8"
+  | "UInt16"
+  | "UInt32"
+  | "UInt64"
+  | "Int8"
+  | "Int16"
+  | "Int32"
+  | "Int64"
+  | "Float32"
+  | "Float64"
+  | "String"
+  | "Binary"
+  | "Date"
+  | "Null"
+  | (string & {});
+
+export interface SchemaField {
+  name: string;
+  dtype: DType;
+}
+
+export interface ReadParquetOptions {
+  nRows?: number;
+  columns?: string[];
+}
+
+export interface CsvOptions {
+  separator?: string;
+  hasHeader?: boolean;
+  inferSchemaLength?: number;
+  ignoreErrors?: boolean;
+  nRows?: number;
+}
+
+export interface WriteParquetOptions {
+  compression?: "zstd" | "snappy" | "gzip" | "uncompressed" | "lz4";
+  compressionLevel?: number;
+}
+
+export interface CollectOptions {
+  streaming?: boolean;
+}
+
+export interface ConcatOptions {
+  how?: "vertical" | "diagonal";
+}
+
+export interface Hash64Options {
+  separator?: string;
+  nullSentinel?: string;
+}
+
+export type UnixDateFormat = "yyyymmdd" | "year_month";
+
+export interface ToTypedArrayOptions {
+  fillNull?: number;
+}
+
+export type NumericTypedArray =
+  | Uint8Array
+  | Uint16Array
+  | Uint32Array
+  | BigUint64Array
+  | Int8Array
+  | Int16Array
+  | Int32Array
+  | BigInt64Array
+  | Float32Array
+  | Float64Array;
+
+export interface TypedArrayResult {
+  dtype: string;
+  data: NumericTypedArray;
+  /** Dense validity mask (`1` = valid, `0` = null), omitted when no nulls or `fillNull` is set. */
+  validity?: Uint8Array;
+}
+
+export interface BinaryBuffersResult {
+  offsets: Uint32Array | BigUint64Array;
+  data: Uint8Array;
+  /** Dense validity mask (`1` = valid, `0` = null), omitted when no nulls. */
+  validity?: Uint8Array;
+  isUtf8: boolean;
+}
+
+export interface NullableTypedArrayInput {
+  data: NumericTypedArray;
+  validity?: Uint8Array;
+}
+
+export type ColumnInput =
+  | NumericTypedArray
+  | NullableTypedArrayInput
+  | readonly (number | null | undefined)[]
+  | readonly (bigint | null | undefined)[]
+  | readonly (boolean | null | undefined)[]
+  | readonly (string | null | undefined)[]
+  | readonly (Uint8Array | null | undefined)[];
