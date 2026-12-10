@@ -4,6 +4,8 @@ export { Column } from "./column";
 export { DataFrame } from "./data-frame";
 export { NativeHandle } from "./handle";
 export { LazyFrame } from "./lazy-frame";
+export { NetworkGraph } from "./network";
+export { SpatialIndex } from "./spatial";
 export type * from "./types";
 
 /** Returns the native `bun-polars-ffi` crate version. */

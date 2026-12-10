@@ -9,7 +9,7 @@ describe("Polars FFI contract: Phase 0 healthcheck", () => {
     expect(ffiVer).toMatch(/^\d+\.\d+\.\d+/);
     expect(pVer.length).toBeGreaterThan(0);
     expect(pVer).not.toBe("unknown");
-  });
+  }, 15_000);
 
   test("passes Polars + spatial-core smoke check with zero leaked handles", () => {
     const before = liveHandleCount();

@@ -1,0 +1,486 @@
+//! Arrow <-> `cosmkiwi-spatial-core` glue layer.
+//!
+//! Extracts contiguous slices from Polars `DataFrame`s, invokes pure-Rust spatial
+//! and graph routines in `cosmkiwi-spatial-core`, and wraps returned buffers back
+//! into Polars `DataFrame`s or raw `TypedArray` byte payloads.
+
+use cosmkiwi_spatial_core::clipping::{
+    allocate_lines_to_polygons, clip_to_bounds, AllocateOpts, AllocationMode, BoundaryMode,
+};
+use cosmkiwi_spatial_core::length::{batch_geometry_length_wkb, CrsMode};
+use cosmkiwi_spatial_core::network::{
+    CycleHandling, NetworkGraph, ShortestPathResult, TraceDirection, TraceOpts,
+};
+use cosmkiwi_spatial_core::spatial_index::{MatchStrategy, SpatialIndex};
+use cosmkiwi_spatial_core::triangulate::{triangulate_polygons_wkb, TriangulationResult};
+use polars::prelude::*;
+use serde::{Deserialize, Serialize};
+
+fn extract_wkb_slices<'a>(series: &'a Series) -> Result<Vec<Option<&'a [u8]>>, String> {
+    let ca = series
+        .binary()
+        .map_err(|e| format!("expected Binary WKB column '{}': {e}", series.name()))?;
+    Ok(ca.iter().collect())
+}
+
+fn extract_f64_vec(df: &DataFrame, col_name: &str) -> Result<(Vec<f64>, Option<Vec<u8>>), String> {
+    let col = df.column(col_name).map_err(|e| e.to_string())?;
+    let series = col
+        .as_materialized_series()
+        .cast(&DataType::Float64)
+        .map_err(|e| format!("failed to cast column '{col_name}' to Float64: {e}"))?
+        .rechunk();
+    let ca = series.f64().map_err(|e| e.to_string())?;
+    let has_nulls = ca.null_count() > 0;
+    let mut vals = Vec::with_capacity(ca.len());
+    let mut mask = if has_nulls {
+        Some(Vec::with_capacity(ca.len()))
+    } else {
+        None
+    };
+    for opt in ca.iter() {
+        match opt {
+            Some(v) => {
+                vals.push(v);
+                if let Some(m) = &mut mask {
+                    m.push(1);
+                }
+            }
+            None => {
+                vals.push(0.0);
+                if let Some(m) = &mut mask {
+                    m.push(0);
+                }
+            }
+        }
+    }
+    Ok((vals, mask))
+}
+
+fn extract_u32_vec(df: &DataFrame, col_name: &str) -> Result<Vec<u32>, String> {
+    let col = df.column(col_name).map_err(|e| e.to_string())?;
+    let series = col
+        .as_materialized_series()
+        .cast(&DataType::UInt32)
+        .map_err(|e| format!("failed to cast column '{col_name}' to UInt32: {e}"))?
+        .rechunk();
+    let ca = series.u32().map_err(|e| e.to_string())?;
+    ca.iter()
+        .enumerate()
+        .map(|(i, opt)| opt.ok_or_else(|| format!("null value in '{col_name}' at row {i}")))
+        .collect()
+}
+
+fn extract_bool_vec(df: &DataFrame, col_name: &str) -> Result<Vec<bool>, String> {
+    let col = df.column(col_name).map_err(|e| e.to_string())?;
+    let series = col
+        .as_materialized_series()
+        .cast(&DataType::Boolean)
+        .map_err(|e| format!("failed to cast column '{col_name}' to Boolean: {e}"))?
+        .rechunk();
+    let ca = series.bool().map_err(|e| e.to_string())?;
+    Ok(ca.iter().map(|opt| opt.unwrap_or(true)).collect())
+}
+
+// ---------------------------------------------------------------------------
+// SpatialIndex
+// ---------------------------------------------------------------------------
+
+pub fn spatial_index_from_df(
+    df: &DataFrame,
+    id_col: &str,
+    geom_col: &str,
+) -> Result<SpatialIndex, String> {
+    let id_series = df
+        .column(id_col)
+        .map_err(|e| e.to_string())?
+        .as_materialized_series()
+        .cast(&DataType::String)
+        .map_err(|e| format!("failed to cast id column '{id_col}' to String: {e}"))?
+        .rechunk();
+    let ids: Vec<String> = id_series
+        .str()
+        .map_err(|e| e.to_string())?
+        .iter()
+        .map(|opt| opt.unwrap_or("").to_string())
+        .collect();
+
+    let geom_series = df
+        .column(geom_col)
+        .map_err(|e| e.to_string())?
+        .as_materialized_series()
+        .rechunk();
+    let wkbs = extract_wkb_slices(&geom_series)?;
+
+    SpatialIndex::from_wkb(ids, &wkbs)
+}
+
+pub fn query_points_on_df(
+    index: &SpatialIndex,
+    df: &DataFrame,
+    x_col: &str,
+    y_col: &str,
+    target_col: &str,
+) -> Result<DataFrame, String> {
+    let (xs, x_val) = extract_f64_vec(df, x_col)?;
+    let (ys, y_val) = extract_f64_vec(df, y_col)?;
+
+    let combined_val: Option<Vec<u8>> = match (x_val, y_val) {
+        (None, None) => None,
+        (Some(m), None) | (None, Some(m)) => Some(m),
+        (Some(a), Some(b)) => Some(
+            a.iter()
+                .zip(b.iter())
+                .map(|(&va, &vb)| u8::from(va != 0 && vb != 0))
+                .collect(),
+        ),
+    };
+
+    let matched = index.query_points(&xs, &ys, combined_val.as_deref())?;
+    let mut out = df.clone();
+    let series = Series::new(target_col.into(), matched);
+    out.with_column(series.into()).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+pub fn query_wkb_on_df(
+    index: &SpatialIndex,
+    df: &DataFrame,
+    geom_col: &str,
+    target_col: &str,
+    strategy_str: &str,
+) -> Result<DataFrame, String> {
+    let strategy = MatchStrategy::parse(strategy_str)?;
+    let geom_series = df
+        .column(geom_col)
+        .map_err(|e| e.to_string())?
+        .as_materialized_series()
+        .rechunk();
+    let wkbs = extract_wkb_slices(&geom_series)?;
+    let matched = index.query_geometries_wkb(&wkbs, strategy)?;
+
+    let mut out = df.clone();
+    let series = Series::new(target_col.into(), matched);
+    out.with_column(series.into()).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// Length, Allocation, Bounds Clipping & Triangulation
+// ---------------------------------------------------------------------------
+
+pub fn df_geometry_length(
+    df: &DataFrame,
+    geom_col: &str,
+    target_col: &str,
+    crs_str: &str,
+) -> Result<DataFrame, String> {
+    let crs = CrsMode::parse(crs_str)?;
+    let geom_series = df
+        .column(geom_col)
+        .map_err(|e| e.to_string())?
+        .as_materialized_series()
+        .rechunk();
+    let wkbs = extract_wkb_slices(&geom_series)?;
+    let lengths = batch_geometry_length_wkb(&wkbs, crs)?;
+
+    let mut out = df.clone();
+    let series = Series::new(target_col.into(), lengths);
+    out.with_column(series.into()).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AllocateLinesRequest {
+    pub geom_col: String,
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub boundary_mode: Option<String>,
+    #[serde(default)]
+    pub include_unallocated: Option<bool>,
+    #[serde(default)]
+    pub crs_mode: Option<String>,
+}
+
+pub fn df_allocate_lines(
+    df: &DataFrame,
+    index: &SpatialIndex,
+    req: &AllocateLinesRequest,
+) -> Result<DataFrame, String> {
+    let opts = AllocateOpts {
+        mode: match &req.mode {
+            Some(m) => AllocationMode::parse(m)?,
+            None => AllocationMode::Weights,
+        },
+        boundary_mode: match &req.boundary_mode {
+            Some(b) => BoundaryMode::parse(b)?,
+            None => BoundaryMode::Split,
+        },
+        include_unallocated: req.include_unallocated.unwrap_or(false),
+        crs: match &req.crs_mode {
+            Some(c) => CrsMode::parse(c)?,
+            None => CrsMode::Geographic,
+        },
+    };
+
+    let geom_series = df
+        .column(&req.geom_col)
+        .map_err(|e| e.to_string())?
+        .as_materialized_series()
+        .rechunk();
+    let wkbs = extract_wkb_slices(&geom_series)?;
+    let rows = allocate_lines_to_polygons(index, &wkbs, opts)?;
+
+    let mut row_idx = Vec::with_capacity(rows.len());
+    let mut poly_id = Vec::with_capacity(rows.len());
+    let mut allocated_m = Vec::with_capacity(rows.len());
+    let mut share = Vec::with_capacity(rows.len());
+    let mut clipped_geom = if opts.mode == AllocationMode::Clipped {
+        Some(Vec::with_capacity(rows.len()))
+    } else {
+        None
+    };
+
+    for r in rows {
+        row_idx.push(r.row_idx);
+        poly_id.push(r.poly_id);
+        allocated_m.push(r.allocated_m);
+        share.push(r.share);
+        if let Some(cg) = &mut clipped_geom {
+            cg.push(r.clipped_wkb);
+        }
+    }
+
+    let mut cols: Vec<Column> = vec![
+        Series::new("row_idx".into(), row_idx).into(),
+        Series::new("poly_id".into(), poly_id).into(),
+        Series::new(
+            if opts.mode == AllocationMode::Clipped {
+                "clipped_length_m"
+            } else {
+                "allocated_m"
+            }
+            .into(),
+            allocated_m,
+        )
+        .into(),
+        Series::new("share".into(), share).into(),
+    ];
+
+    if let Some(cg) = clipped_geom {
+        cols.push(Series::new("clipped_geom".into(), cg).into());
+    }
+
+    DataFrame::new_infer_height(cols).map_err(|e| e.to_string())
+}
+
+pub fn df_clip_to_bounds(
+    df: &DataFrame,
+    geom_col: &str,
+    target_col: &str,
+    bounds: [f64; 4],
+) -> Result<DataFrame, String> {
+    let geom_series = df
+        .column(geom_col)
+        .map_err(|e| e.to_string())?
+        .as_materialized_series()
+        .rechunk();
+    let wkbs = extract_wkb_slices(&geom_series)?;
+    let clipped = clip_to_bounds(&wkbs, bounds)?;
+
+    let mut out = df.clone();
+    let series = Series::new(target_col.into(), clipped);
+    out.with_column(series.into()).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+pub fn df_triangulate_polygons(
+    df: &DataFrame,
+    geom_col: &str,
+) -> Result<TriangulationResult, String> {
+    let geom_series = df
+        .column(geom_col)
+        .map_err(|e| e.to_string())?
+        .as_materialized_series()
+        .rechunk();
+    let wkbs = extract_wkb_slices(&geom_series)?;
+    triangulate_polygons_wkb(&wkbs)
+}
+
+// ---------------------------------------------------------------------------
+// NetworkGraph
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkFromEdgesRequest {
+    pub from_col: String,
+    pub to_col: String,
+    pub length_col: String,
+    #[serde(default)]
+    pub open_col: Option<String>,
+    #[serde(default)]
+    pub directed: Option<bool>,
+}
+
+pub fn network_from_edges_df(
+    df: &DataFrame,
+    req: &NetworkFromEdgesRequest,
+) -> Result<NetworkGraph, String> {
+    let from = extract_u32_vec(df, &req.from_col)?;
+    let to = extract_u32_vec(df, &req.to_col)?;
+    let (lengths, _) = extract_f64_vec(df, &req.length_col)?;
+    let open = req
+        .open_col
+        .as_deref()
+        .map(|c| extract_bool_vec(df, c))
+        .transpose()?;
+
+    NetworkGraph::from_edges(&from, &to, &lengths, open.as_deref(), req.directed.unwrap_or(true))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkFromWkbRequest {
+    pub geom_col: String,
+    pub snap_tolerance_meters: f64,
+    #[serde(default)]
+    pub crs_mode: Option<String>,
+    #[serde(default)]
+    pub open_col: Option<String>,
+    #[serde(default)]
+    pub directed: Option<bool>,
+}
+
+pub fn network_from_wkb_df(
+    df: &DataFrame,
+    req: &NetworkFromWkbRequest,
+) -> Result<NetworkGraph, String> {
+    let crs = match &req.crs_mode {
+        Some(c) => CrsMode::parse(c)?,
+        None => CrsMode::Geographic,
+    };
+    let geom_series = df
+        .column(&req.geom_col)
+        .map_err(|e| e.to_string())?
+        .as_materialized_series()
+        .rechunk();
+    let wkbs = extract_wkb_slices(&geom_series)?;
+    let open = req
+        .open_col
+        .as_deref()
+        .map(|c| extract_bool_vec(df, c))
+        .transpose()?;
+
+    NetworkGraph::from_wkb_snapped(
+        &wkbs,
+        req.snap_tolerance_meters,
+        crs,
+        open.as_deref(),
+        req.directed.unwrap_or(false),
+    )
+}
+
+pub fn network_components_df(net: &NetworkGraph) -> Result<DataFrame, String> {
+    let comps = net.connected_components();
+    let edge_idx: Vec<u32> = (0..comps.component_id.len() as u32).collect();
+    let cols: Vec<Column> = vec![
+        Series::new("edge_idx".into(), edge_idx).into(),
+        Series::new("component_id".into(), comps.component_id).into(),
+        Series::new("component_size".into(), comps.component_size).into(),
+        Series::new("is_isolated".into(), comps.is_isolated).into(),
+    ];
+    DataFrame::new_infer_height(cols).map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkTraceRequest {
+    pub seeds: Vec<u32>,
+    #[serde(default)]
+    pub direction: Option<String>,
+    #[serde(default)]
+    pub max_distance_meters: Option<f64>,
+    #[serde(default)]
+    pub max_hops: Option<u32>,
+}
+
+pub fn network_trace_df(net: &NetworkGraph, req: &NetworkTraceRequest) -> Result<DataFrame, String> {
+    let opts = TraceOpts {
+        seeds: req.seeds.clone(),
+        direction: match &req.direction {
+            Some(d) => TraceDirection::parse(d)?,
+            None => TraceDirection::Downstream,
+        },
+        max_distance_m: req.max_distance_meters,
+        max_hops: req.max_hops,
+    };
+    let tr = net.trace(&opts);
+    let edge_idx: Vec<u32> = (0..tr.is_reachable.len() as u32).collect();
+    let cols: Vec<Column> = vec![
+        Series::new("edge_idx".into(), edge_idx).into(),
+        Series::new("is_reachable".into(), tr.is_reachable).into(),
+        Series::new("hop_count".into(), tr.hop_count).into(),
+        Series::new("network_distance_m".into(), tr.network_distance_m).into(),
+    ];
+    DataFrame::new_infer_height(cols).map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccumulateFlowRequest {
+    pub demand_col: String,
+    #[serde(default)]
+    pub cycle_handling: Option<String>,
+}
+
+pub fn network_accumulate_flow_df(
+    net: &NetworkGraph,
+    df: &DataFrame,
+    req: &AccumulateFlowRequest,
+) -> Result<DataFrame, String> {
+    let (demands, _) = extract_f64_vec(df, &req.demand_col)?;
+    let cycle = match &req.cycle_handling {
+        Some(c) => CycleHandling::parse(c)?,
+        None => CycleHandling::Break,
+    };
+    let flow = net.accumulate_flow(&demands, cycle)?;
+    let edge_idx: Vec<u32> = (0..flow.cumulative_demand.len() as u32).collect();
+    let target_name = format!("cumulative_{}", req.demand_col);
+    let cols: Vec<Column> = vec![
+        Series::new("edge_idx".into(), edge_idx).into(),
+        Series::new(target_name.into(), flow.cumulative_demand).into(),
+        Series::new("upstream_edge_count".into(), flow.upstream_edge_count).into(),
+    ];
+    DataFrame::new_infer_height(cols).map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortestPathJson {
+    pub found: bool,
+    pub node_ids: Vec<u32>,
+    pub edge_indices: Vec<u32>,
+    pub total_cost: f64,
+}
+
+impl From<Option<ShortestPathResult>> for ShortestPathJson {
+    fn from(opt: Option<ShortestPathResult>) -> Self {
+        match opt {
+            Some(sp) => Self {
+                found: true,
+                node_ids: sp.node_ids,
+                edge_indices: sp.edge_indices,
+                total_cost: sp.total_cost,
+            },
+            None => Self {
+                found: false,
+                node_ids: Vec::new(),
+                edge_indices: Vec::new(),
+                total_cost: f64::NAN,
+            },
+        }
+    }
+}

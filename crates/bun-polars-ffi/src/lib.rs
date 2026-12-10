@@ -5,6 +5,7 @@ pub mod export;
 pub mod polars_compat;
 pub mod registry;
 pub mod scalars;
+pub mod spatial_bridge;
 
 use polars::prelude::{DataFrame, IntoLazy};
 use serde::Deserialize;
@@ -601,6 +602,338 @@ pub unsafe extern "C" fn bp_df_col_to_binary_buffers(
         abi::write_owned_bytes(exported.data, out_data_ptr, out_data_len)?;
         abi::write_owned_bytes(exported.validity.unwrap_or_default(), out_val_ptr, out_val_len)?;
         Ok(())
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Spatial & Network Entrypoints (Phase 2)
+// ---------------------------------------------------------------------------
+
+/// Builds a `SpatialIndex` handle from a `DataFrame` with polygon ID and WKB geometry columns.
+///
+/// # Safety
+/// Input pointers must be valid for their respective UTF-8 byte lengths.
+#[no_mangle]
+pub unsafe extern "C" fn bp_spatial_index_from_df(
+    df_handle: u64,
+    id_col_ptr: *const u8,
+    id_col_len: usize,
+    geom_col_ptr: *const u8,
+    geom_col_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| {
+        let id_col = abi::read_str(id_col_ptr, id_col_len)?;
+        let geom_col = abi::read_str(geom_col_ptr, geom_col_len)?;
+        let idx = registry::with_df(df_handle, |df| {
+            spatial_bridge::spatial_index_from_df(df, id_col, geom_col)
+        })?;
+        Ok(registry::insert(HandleEntry::SpatialIndex(idx)))
+    })
+}
+
+/// Runs parallel point-in-polygon matching over `(x_col, y_col)` on `df_handle`.
+///
+/// # Safety
+/// Input pointers must be valid for their respective UTF-8 byte lengths.
+#[no_mangle]
+pub unsafe extern "C" fn bp_spatial_index_query_points(
+    idx_handle: u64,
+    df_handle: u64,
+    x_col_ptr: *const u8,
+    x_col_len: usize,
+    y_col_ptr: *const u8,
+    y_col_len: usize,
+    target_col_ptr: *const u8,
+    target_col_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| {
+        let x_col = abi::read_str(x_col_ptr, x_col_len)?;
+        let y_col = abi::read_str(y_col_ptr, y_col_len)?;
+        let target_col = abi::read_str(target_col_ptr, target_col_len)?;
+        let df = registry::clone_df(df_handle)?;
+        let out_df = registry::with_spatial_index(idx_handle, |idx| {
+            spatial_bridge::query_points_on_df(idx, &df, x_col, y_col, target_col)
+        })?;
+        Ok(registry::insert(HandleEntry::DataFrame(out_df)))
+    })
+}
+
+/// Runs parallel polygon matching over a WKB geometry column using `point | centroid | midpoint`.
+///
+/// # Safety
+/// Input pointers must be valid for their respective UTF-8 byte lengths.
+#[no_mangle]
+pub unsafe extern "C" fn bp_spatial_index_query_wkb(
+    idx_handle: u64,
+    df_handle: u64,
+    geom_col_ptr: *const u8,
+    geom_col_len: usize,
+    target_col_ptr: *const u8,
+    target_col_len: usize,
+    strategy_ptr: *const u8,
+    strategy_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| {
+        let geom_col = abi::read_str(geom_col_ptr, geom_col_len)?;
+        let target_col = abi::read_str(target_col_ptr, target_col_len)?;
+        let strategy = abi::read_str(strategy_ptr, strategy_len)?;
+        let df = registry::clone_df(df_handle)?;
+        let out_df = registry::with_spatial_index(idx_handle, |idx| {
+            spatial_bridge::query_wkb_on_df(idx, &df, geom_col, target_col, strategy)
+        })?;
+        Ok(registry::insert(HandleEntry::DataFrame(out_df)))
+    })
+}
+
+/// Computes parallel Haversine or Euclidean lengths over a WKB geometry column.
+///
+/// # Safety
+/// Input pointers must be valid for their respective UTF-8 byte lengths.
+#[no_mangle]
+pub unsafe extern "C" fn bp_df_geometry_length(
+    df_handle: u64,
+    geom_col_ptr: *const u8,
+    geom_col_len: usize,
+    target_col_ptr: *const u8,
+    target_col_len: usize,
+    crs_ptr: *const u8,
+    crs_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| {
+        let geom_col = abi::read_str(geom_col_ptr, geom_col_len)?;
+        let target_col = abi::read_str(target_col_ptr, target_col_len)?;
+        let crs = abi::read_str(crs_ptr, crs_len)?;
+        let out_df = registry::with_df(df_handle, |df| {
+            spatial_bridge::df_geometry_length(df, geom_col, target_col, crs)
+        })?;
+        Ok(registry::insert(HandleEntry::DataFrame(out_df)))
+    })
+}
+
+/// Non-destructive line-to-polygon allocation & clipping (`weights` or `clipped` mode).
+///
+/// # Safety
+/// `opts_ptr` must be valid for `opts_len` UTF-8 JSON bytes.
+#[no_mangle]
+pub unsafe extern "C" fn bp_df_allocate_lines(
+    df_handle: u64,
+    idx_handle: u64,
+    opts_ptr: *const u8,
+    opts_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| {
+        let req: spatial_bridge::AllocateLinesRequest = abi::read_json(opts_ptr, opts_len)?;
+        let df = registry::clone_df(df_handle)?;
+        let out_df = registry::with_spatial_index(idx_handle, |idx| {
+            spatial_bridge::df_allocate_lines(&df, idx, &req)
+        })?;
+        Ok(registry::insert(HandleEntry::DataFrame(out_df)))
+    })
+}
+
+/// Clips WKB geometries against `[min_x, min_y, max_x, max_y]`.
+///
+/// # Safety
+/// Input pointers must be valid for their respective UTF-8 byte lengths.
+#[no_mangle]
+pub unsafe extern "C" fn bp_df_clip_to_bounds(
+    df_handle: u64,
+    geom_col_ptr: *const u8,
+    geom_col_len: usize,
+    target_col_ptr: *const u8,
+    target_col_len: usize,
+    min_x: f64,
+    min_y: f64,
+    max_x: f64,
+    max_y: f64,
+) -> u64 {
+    abi::ffi_try_handle(|| {
+        let geom_col = abi::read_str(geom_col_ptr, geom_col_len)?;
+        let target_col = abi::read_str(target_col_ptr, target_col_len)?;
+        let out_df = registry::with_df(df_handle, |df| {
+            spatial_bridge::df_clip_to_bounds(df, geom_col, target_col, [min_x, min_y, max_x, max_y])
+        })?;
+        Ok(registry::insert(HandleEntry::DataFrame(out_df)))
+    })
+}
+
+/// Triangulates WKB polygons in parallel using `earcutr`, returning raw byte buffers for
+/// `vertices (f64)`, `indices (u32)`, and `feature_offsets (u32)`.
+///
+/// # Safety
+/// All input and output pointers must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn bp_df_triangulate_polygons(
+    df_handle: u64,
+    geom_col_ptr: *const u8,
+    geom_col_len: usize,
+    out_verts_ptr: *mut *mut u8,
+    out_verts_len: *mut usize,
+    out_indices_ptr: *mut *mut u8,
+    out_indices_len: *mut usize,
+    out_offsets_ptr: *mut *mut u8,
+    out_offsets_len: *mut usize,
+) -> i32 {
+    abi::ffi_try(|| {
+        let geom_col = abi::read_str(geom_col_ptr, geom_col_len)?;
+        let res = registry::with_df(df_handle, |df| {
+            spatial_bridge::df_triangulate_polygons(df, geom_col)
+        })?;
+
+        let verts_bytes: Vec<u8> = res
+            .vertices
+            .iter()
+            .flat_map(|v| v.to_ne_bytes())
+            .collect();
+        let idx_bytes: Vec<u8> = res.indices.iter().flat_map(|v| v.to_ne_bytes()).collect();
+        let off_bytes: Vec<u8> = res
+            .feature_offsets
+            .iter()
+            .flat_map(|v| v.to_ne_bytes())
+            .collect();
+
+        abi::write_owned_bytes(verts_bytes, out_verts_ptr, out_verts_len)?;
+        abi::write_owned_bytes(idx_bytes, out_indices_ptr, out_indices_len)?;
+        abi::write_owned_bytes(off_bytes, out_offsets_ptr, out_offsets_len)?;
+        Ok(())
+    })
+}
+
+/// Builds a `NetworkGraph` handle from explicit edge columns (`fromCol`, `toCol`, `lengthCol`, `openCol?`).
+///
+/// # Safety
+/// `opts_ptr` must be valid for `opts_len` UTF-8 JSON bytes.
+#[no_mangle]
+pub unsafe extern "C" fn bp_network_from_edges(
+    df_handle: u64,
+    opts_ptr: *const u8,
+    opts_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| {
+        let req: spatial_bridge::NetworkFromEdgesRequest = abi::read_json(opts_ptr, opts_len)?;
+        let net = registry::with_df(df_handle, |df| {
+            spatial_bridge::network_from_edges_df(df, &req)
+        })?;
+        Ok(registry::insert(HandleEntry::NetworkGraph(net)))
+    })
+}
+
+/// Builds a `NetworkGraph` handle by spatially snapping WKB `LineString` endpoints.
+///
+/// # Safety
+/// `opts_ptr` must be valid for `opts_len` UTF-8 JSON bytes.
+#[no_mangle]
+pub unsafe extern "C" fn bp_network_from_wkb(
+    df_handle: u64,
+    opts_ptr: *const u8,
+    opts_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| {
+        let req: spatial_bridge::NetworkFromWkbRequest = abi::read_json(opts_ptr, opts_len)?;
+        let net = registry::with_df(df_handle, |df| {
+            spatial_bridge::network_from_wkb_df(df, &req)
+        })?;
+        Ok(registry::insert(HandleEntry::NetworkGraph(net)))
+    })
+}
+
+/// Computes connected components on a `NetworkGraph`, returning a `DataFrame` handle.
+#[no_mangle]
+pub extern "C" fn bp_network_connected_components(net_handle: u64) -> u64 {
+    abi::ffi_try_handle(|| {
+        let out_df = registry::with_network(net_handle, spatial_bridge::network_components_df)?;
+        Ok(registry::insert(HandleEntry::DataFrame(out_df)))
+    })
+}
+
+/// Runs upstream/downstream/both network tracing, returning a `DataFrame` handle.
+///
+/// # Safety
+/// `opts_ptr` must be valid for `opts_len` UTF-8 JSON bytes.
+#[no_mangle]
+pub unsafe extern "C" fn bp_network_trace(
+    net_handle: u64,
+    opts_ptr: *const u8,
+    opts_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| {
+        let req: spatial_bridge::NetworkTraceRequest = abi::read_json(opts_ptr, opts_len)?;
+        let out_df =
+            registry::with_network(net_handle, |net| spatial_bridge::network_trace_df(net, &req))?;
+        Ok(registry::insert(HandleEntry::DataFrame(out_df)))
+    })
+}
+
+/// Runs reverse topological flow accumulation over a `NetworkGraph`, returning a `DataFrame` handle.
+///
+/// # Safety
+/// `opts_ptr` must be valid for `opts_len` UTF-8 JSON bytes.
+#[no_mangle]
+pub unsafe extern "C" fn bp_network_accumulate_flow(
+    net_handle: u64,
+    df_handle: u64,
+    opts_ptr: *const u8,
+    opts_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| {
+        let req: spatial_bridge::AccumulateFlowRequest = abi::read_json(opts_ptr, opts_len)?;
+        let df = registry::clone_df(df_handle)?;
+        let out_df = registry::with_network(net_handle, |net| {
+            spatial_bridge::network_accumulate_flow_df(net, &df, &req)
+        })?;
+        Ok(registry::insert(HandleEntry::DataFrame(out_df)))
+    })
+}
+
+/// Computes least-cost shortest path via A* and writes JSON result to `(out_ptr, out_len)`.
+///
+/// # Safety
+/// `out_ptr` and `out_len` must be valid, non-null writable pointers.
+#[no_mangle]
+pub unsafe extern "C" fn bp_network_shortest_path(
+    net_handle: u64,
+    from_node: u32,
+    to_node: u32,
+    out_ptr: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    abi::ffi_try(|| {
+        let res = registry::with_network(net_handle, |net| {
+            Ok(spatial_bridge::ShortestPathJson::from(
+                net.shortest_path(from_node, to_node),
+            ))
+        })?;
+        let json = serde_json::to_vec(&res).map_err(|e| e.to_string())?;
+        abi::write_owned_bytes(json, out_ptr, out_len)
+    })
+}
+
+/// Serializes a `NetworkGraph` to a compact CSR `.graph.bin` byte buffer.
+///
+/// # Safety
+/// `out_ptr` and `out_len` must be valid, non-null writable pointers.
+#[no_mangle]
+pub unsafe extern "C" fn bp_network_to_csr(
+    net_handle: u64,
+    out_ptr: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    abi::ffi_try(|| {
+        let bytes = registry::with_network(net_handle, |net| Ok(net.to_csr_bytes()))?;
+        abi::write_owned_bytes(bytes, out_ptr, out_len)
+    })
+}
+
+/// Deserializes a `.graph.bin` CSR byte buffer into a `NetworkGraph` handle.
+///
+/// # Safety
+/// `bytes_ptr` must be valid for `bytes_len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn bp_network_from_csr(bytes_ptr: *const u8, bytes_len: usize) -> u64 {
+    abi::ffi_try_handle(|| {
+        let bytes = abi::read_bytes(bytes_ptr, bytes_len)?;
+        let net = cosmkiwi_spatial_core::network::NetworkGraph::from_csr_bytes(bytes)?;
+        Ok(registry::insert(HandleEntry::NetworkGraph(net)))
     })
 }
 

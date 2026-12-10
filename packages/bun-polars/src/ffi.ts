@@ -221,6 +221,114 @@ const FFI_SYMBOLS = {
     ],
     returns: FFIType.i32,
   },
+
+  // Spatial & network (Phase 2)
+  bp_spatial_index_from_df: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_spatial_index_query_points: {
+    args: [
+      FFIType.u64,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+    ],
+    returns: FFIType.u64,
+  },
+  bp_spatial_index_query_wkb: {
+    args: [
+      FFIType.u64,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+    ],
+    returns: FFIType.u64,
+  },
+  bp_df_geometry_length: {
+    args: [
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+    ],
+    returns: FFIType.u64,
+  },
+  bp_df_allocate_lines: {
+    args: [FFIType.u64, FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_df_clip_to_bounds: {
+    args: [
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.f64,
+      FFIType.f64,
+      FFIType.f64,
+      FFIType.f64,
+    ],
+    returns: FFIType.u64,
+  },
+  bp_df_triangulate_polygons: {
+    args: [
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.ptr,
+      FFIType.ptr,
+      FFIType.ptr,
+      FFIType.ptr,
+      FFIType.ptr,
+    ],
+    returns: FFIType.i32,
+  },
+  bp_network_from_edges: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_network_from_wkb: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_network_connected_components: {
+    args: [FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_network_trace: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_network_accumulate_flow: {
+    args: [FFIType.u64, FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_network_shortest_path: {
+    args: [FFIType.u64, FFIType.u32, FFIType.u32, FFIType.ptr, FFIType.ptr],
+    returns: FFIType.i32,
+  },
+  bp_network_to_csr: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.ptr],
+    returns: FFIType.i32,
+  },
+  bp_network_from_csr: {
+    args: [FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
 } as const;
 
 type NativeLib = ReturnType<typeof dlopen<typeof FFI_SYMBOLS>>;

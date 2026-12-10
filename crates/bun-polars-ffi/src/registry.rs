@@ -5,6 +5,8 @@
 
 use std::sync::OnceLock;
 
+use cosmkiwi_spatial_core::network::NetworkGraph;
+use cosmkiwi_spatial_core::spatial_index::SpatialIndex;
 use parking_lot::RwLock;
 use polars::prelude::{DataFrame, IntoLazy, LazyFrame};
 use slotmap::{DefaultKey, Key, KeyData, SlotMap};
@@ -13,6 +15,8 @@ use slotmap::{DefaultKey, Key, KeyData, SlotMap};
 pub enum HandleEntry {
     DataFrame(DataFrame),
     LazyFrame(LazyFrame),
+    SpatialIndex(SpatialIndex),
+    NetworkGraph(NetworkGraph),
 }
 
 static REGISTRY: OnceLock<RwLock<SlotMap<DefaultKey, HandleEntry>>> = OnceLock::new();
@@ -46,9 +50,7 @@ pub fn with_df<R>(handle: u64, f: impl FnOnce(&DataFrame) -> Result<R, String>) 
     let guard = registry().read();
     match guard.get(to_key(handle)) {
         Some(HandleEntry::DataFrame(df)) => f(df),
-        Some(HandleEntry::LazyFrame(_)) => {
-            Err(format!("handle {handle} is a LazyFrame, expected DataFrame"))
-        }
+        Some(_) => Err(format!("handle {handle} is not a DataFrame")),
         None => Err(format!("invalid or disposed handle: {handle}")),
     }
 }
@@ -61,9 +63,33 @@ pub fn with_df_mut<R>(
     let mut guard = registry().write();
     match guard.get_mut(to_key(handle)) {
         Some(HandleEntry::DataFrame(df)) => f(df),
-        Some(HandleEntry::LazyFrame(_)) => {
-            Err(format!("handle {handle} is a LazyFrame, expected DataFrame"))
-        }
+        Some(_) => Err(format!("handle {handle} is not a DataFrame")),
+        None => Err(format!("invalid or disposed handle: {handle}")),
+    }
+}
+
+/// Borrows a `SpatialIndex` by handle under a shared read lock.
+pub fn with_spatial_index<R>(
+    handle: u64,
+    f: impl FnOnce(&SpatialIndex) -> Result<R, String>,
+) -> Result<R, String> {
+    let guard = registry().read();
+    match guard.get(to_key(handle)) {
+        Some(HandleEntry::SpatialIndex(idx)) => f(idx),
+        Some(_) => Err(format!("handle {handle} is not a SpatialIndex")),
+        None => Err(format!("invalid or disposed handle: {handle}")),
+    }
+}
+
+/// Borrows a `NetworkGraph` by handle under a shared read lock.
+pub fn with_network<R>(
+    handle: u64,
+    f: impl FnOnce(&NetworkGraph) -> Result<R, String>,
+) -> Result<R, String> {
+    let guard = registry().read();
+    match guard.get(to_key(handle)) {
+        Some(HandleEntry::NetworkGraph(net)) => f(net),
+        Some(_) => Err(format!("handle {handle} is not a NetworkGraph")),
         None => Err(format!("invalid or disposed handle: {handle}")),
     }
 }
@@ -79,6 +105,7 @@ pub fn clone_as_lazy(handle: u64) -> Result<LazyFrame, String> {
     match guard.get(to_key(handle)) {
         Some(HandleEntry::LazyFrame(lf)) => Ok(lf.clone()),
         Some(HandleEntry::DataFrame(df)) => Ok(df.clone().lazy()),
+        Some(_) => Err(format!("handle {handle} is not a DataFrame or LazyFrame")),
         None => Err(format!("invalid or disposed handle: {handle}")),
     }
 }

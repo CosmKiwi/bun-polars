@@ -4,7 +4,13 @@
 //! allowing it to compile cleanly to both native targets (with `parallel`
 //! enabled) and `wasm32-unknown-unknown` (single-threaded).
 
+pub mod clipping;
+pub mod length;
+pub mod network;
 pub mod par;
+pub mod spatial_index;
+pub mod triangulate;
+pub mod wkb_io;
 
 /// Returns the crate version string.
 pub const fn core_version() -> &'static str {

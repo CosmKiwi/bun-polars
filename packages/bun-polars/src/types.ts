@@ -98,3 +98,70 @@ export type ColumnInput =
   | readonly (boolean | null | undefined)[]
   | readonly (string | null | undefined)[]
   | readonly (Uint8Array | null | undefined)[];
+
+// ---------------------------------------------------------------------------
+// Spatial & Network Types (Phase 2)
+// ---------------------------------------------------------------------------
+
+export type CrsMode = "geographic" | "projected";
+
+export type MatchStrategy = "point" | "centroid" | "midpoint";
+
+export interface SpatialIndexOptions {
+  idCol: string;
+  geomCol: string;
+}
+
+export interface GeometryLengthOptions {
+  crsMode?: CrsMode;
+}
+
+export interface AllocateLineOptions {
+  geomCol: string;
+  mode?: "weights" | "clipped";
+  boundaryMode?: "split" | "first" | "allow_overlap";
+  includeUnallocated?: boolean;
+  crsMode?: CrsMode;
+}
+
+export type Bounds = readonly [minX: number, minY: number, maxX: number, maxY: number];
+
+export interface TriangulationBuffers {
+  vertices: Float64Array;
+  indices: Uint32Array;
+  featureOffsets: Uint32Array;
+}
+
+export interface NetworkFromEdgesOptions {
+  fromCol: string;
+  toCol: string;
+  lengthCol: string;
+  openCol?: string;
+  directed?: boolean;
+}
+
+export interface NetworkFromWkbOptions {
+  geomCol: string;
+  snapToleranceMeters: number;
+  crsMode?: CrsMode;
+  openCol?: string;
+  directed?: boolean;
+}
+
+export interface NetworkTraceOptions {
+  seeds: number[];
+  direction?: "downstream" | "upstream" | "both";
+  maxDistanceMeters?: number;
+  maxHops?: number;
+}
+
+export interface AccumulateFlowOptions {
+  demandCol: string;
+  cycleHandling?: "break" | "error";
+}
+
+export interface ShortestPathResult {
+  nodeIds: number[];
+  edgeIndices: number[];
+  totalCost: number;
+}

@@ -11,4 +11,8 @@ default = []
 parallel = ["dep:rayon"]
 
 [dependencies]
+earcutr = { workspace = true }
+geo = { workspace = true }
+petgraph = { workspace = true }
 rayon = { workspace = true, optional = true }
+rstar = { workspace = true }

@@ -4,6 +4,7 @@ import {
   bufPtr,
   checkHandle,
   checkStatus,
+  copyAndFreeBytes,
   encodeJson,
   encodeUtf8,
   getNativeLib,
@@ -12,16 +13,21 @@ import {
 } from "./ffi";
 import { NativeHandle } from "./handle";
 import { LazyFrame, registerDataFrameFactory } from "./lazy-frame";
+import type { SpatialIndex } from "./spatial";
 import type {
+  AllocateLineOptions,
+  Bounds,
   ColumnInput,
   ConcatOptions,
   CsvOptions,
   DType,
+  GeometryLengthOptions,
   Hash64Options,
   NullableTypedArrayInput,
   NumericTypedArray,
   ReadParquetOptions,
   SchemaField,
+  TriangulationBuffers,
   UnixDateFormat,
   WriteParquetOptions,
 } from "./types";
@@ -443,6 +449,112 @@ export class DataFrame extends NativeHandle {
       BigInt(payload.byteLength),
     );
     return new DataFrame(checkHandle(h, "DataFrame.withUnixDate"));
+  }
+
+  /**
+   * Computes parallel Haversine (`geographic`, EPSG:4326) or Euclidean (`projected`)
+   * lengths over a WKB `LineString`/`MultiLineString` column.
+   */
+  geometryLength(
+    geomCol: string,
+    targetCol: string,
+    opts?: GeometryLengthOptions,
+  ): DataFrame {
+    const lib = getNativeLib();
+    const geomBytes = encodeUtf8(geomCol);
+    const targetBytes = encodeUtf8(targetCol);
+    const crsBytes = encodeUtf8(opts?.crsMode ?? "geographic");
+    const h = lib.symbols.bp_df_geometry_length(
+      this.handle,
+      bufPtr(geomBytes),
+      BigInt(geomBytes.byteLength),
+      bufPtr(targetBytes),
+      BigInt(targetBytes.byteLength),
+      bufPtr(crsBytes),
+      BigInt(crsBytes.byteLength),
+    );
+    return new DataFrame(checkHandle(h, "DataFrame.geometryLength"));
+  }
+
+  /**
+   * Non-destructively apportions linear assets across intersecting polygons in `index`,
+   * returning either a compact allocation table (`mode: "weights"`) or clipped WKB parts (`mode: "clipped"`).
+   */
+  allocateLineToPolygons(index: SpatialIndex, opts: AllocateLineOptions): DataFrame {
+    const lib = getNativeLib();
+    const payload = encodeJson(opts);
+    const h = lib.symbols.bp_df_allocate_lines(
+      this.handle,
+      index.rawHandle,
+      bufPtr(payload),
+      BigInt(payload.byteLength),
+    );
+    return new DataFrame(checkHandle(h, "DataFrame.allocateLineToPolygons"));
+  }
+
+  /** Clips WKB geometries against `[minX, minY, maxX, maxY]`, writing results to `targetCol`. */
+  clipToBounds(geomCol: string, bounds: Bounds, targetCol = geomCol): DataFrame {
+    const lib = getNativeLib();
+    const geomBytes = encodeUtf8(geomCol);
+    const targetBytes = encodeUtf8(targetCol);
+    const [minX, minY, maxX, maxY] = bounds;
+    const h = lib.symbols.bp_df_clip_to_bounds(
+      this.handle,
+      bufPtr(geomBytes),
+      BigInt(geomBytes.byteLength),
+      bufPtr(targetBytes),
+      BigInt(targetBytes.byteLength),
+      minX,
+      minY,
+      maxX,
+      maxY,
+    );
+    return new DataFrame(checkHandle(h, "DataFrame.clipToBounds"));
+  }
+
+  /**
+   * Triangulates WKB polygons in parallel via `earcutr` in Rust, returning flat
+   * `{ vertices: Float64Array, indices: Uint32Array, featureOffsets: Uint32Array }` buffers.
+   */
+  triangulatePolygons(geomCol: string): TriangulationBuffers {
+    const lib = getNativeLib();
+    const geomBytes = encodeUtf8(geomCol);
+
+    const outVertsPtr = new BigUint64Array(1);
+    const outVertsLen = new BigUint64Array(1);
+    const outIdxPtr = new BigUint64Array(1);
+    const outIdxLen = new BigUint64Array(1);
+    const outOffPtr = new BigUint64Array(1);
+    const outOffLen = new BigUint64Array(1);
+
+    const status = lib.symbols.bp_df_triangulate_polygons(
+      this.handle,
+      bufPtr(geomBytes),
+      BigInt(geomBytes.byteLength),
+      ptr(outVertsPtr),
+      ptr(outVertsLen),
+      ptr(outIdxPtr),
+      ptr(outIdxLen),
+      ptr(outOffPtr),
+      ptr(outOffLen),
+    );
+    checkStatus(status, "DataFrame.triangulatePolygons");
+
+    const vertsBytes = copyAndFreeBytes(outVertsPtr, outVertsLen);
+    const idxBytes = copyAndFreeBytes(outIdxPtr, outIdxLen);
+    const offBytes = copyAndFreeBytes(outOffPtr, outOffLen);
+
+    return {
+      vertices: new Float64Array(
+        vertsBytes.buffer.slice(vertsBytes.byteOffset, vertsBytes.byteOffset + vertsBytes.byteLength),
+      ),
+      indices: new Uint32Array(
+        idxBytes.buffer.slice(idxBytes.byteOffset, idxBytes.byteOffset + idxBytes.byteLength),
+      ),
+      featureOffsets: new Uint32Array(
+        offBytes.buffer.slice(offBytes.byteOffset, offBytes.byteOffset + offBytes.byteLength),
+      ),
+    };
   }
 
   writeParquet(path: string, opts?: WriteParquetOptions): void {
