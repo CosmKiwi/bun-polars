@@ -115,11 +115,13 @@ if (opts.mode === "native") {
     optionalDependencies?: Record<string, string>;
   };
   pkg.version = opts.version;
-  if (pkg.optionalDependencies) {
-    for (const key of Object.keys(pkg.optionalDependencies)) {
-      pkg.optionalDependencies[key] = opts.version;
-    }
-  }
+  pkg.optionalDependencies = {
+    "@cosmkiwi/bun-polars-linux-x64": opts.version,
+    "@cosmkiwi/bun-polars-linux-arm64": opts.version,
+    "@cosmkiwi/bun-polars-darwin-arm64": opts.version,
+    "@cosmkiwi/bun-polars-darwin-x64": opts.version,
+    "@cosmkiwi/bun-polars-win32-x64": opts.version,
+  };
   writeFileSync(mainPkgPath, `${JSON.stringify(pkg, null, 2)}\n`, "utf8");
   copyFileSync(join(rootDir, "LICENSE"), join(rootDir, "packages/bun-polars/LICENSE"));
   copyFileSync(join(rootDir, "README.md"), join(rootDir, "packages/bun-polars/README.md"));

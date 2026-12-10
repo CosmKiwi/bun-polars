@@ -13,5 +13,9 @@
     "test:contract": "bun test packages/bun-polars/test/contract",
     "typecheck": "bunx tsc --noEmit",
     "check:polars": "bun scripts/check-polars-update.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2"
   }
 }

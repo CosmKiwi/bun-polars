@@ -10,7 +10,7 @@ export function wkbPoint(x: number, y: number): Uint8Array {
   return new Uint8Array(buf);
 }
 
-export function wkbLineString(coords: readonly [number, number][]): Uint8Array {
+export function wkbLineString(coords: readonly (readonly [number, number])[]): Uint8Array {
   const buf = new ArrayBuffer(1 + 4 + 4 + coords.length * 16);
   const view = new DataView(buf);
   view.setUint8(0, 1); // LE
@@ -25,7 +25,7 @@ export function wkbLineString(coords: readonly [number, number][]): Uint8Array {
   return new Uint8Array(buf);
 }
 
-export function wkbPolygon(rings: readonly (readonly [number, number][])[]): Uint8Array {
+export function wkbPolygon(rings: readonly (readonly (readonly [number, number])[])[]): Uint8Array {
   let byteLen = 1 + 4 + 4;
   for (const ring of rings) {
     byteLen += 4 + ring.length * 16;

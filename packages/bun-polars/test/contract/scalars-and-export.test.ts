@@ -92,13 +92,13 @@ describe("Polars contract: native scalar helpers and columnar export", () => {
 
       const nameBufs = combined.getColumn("name").toBinaryBuffers();
       expect(nameBufs.isUtf8).toBe(true);
-      expect(Array.from(nameBufs.offsets)).toEqual([0, 5, 5, 9, 14]);
+      expect(Array.from(nameBufs.offsets as Uint32Array)).toEqual([0, 5, 5, 9, 14]);
       expect(new TextDecoder().decode(nameBufs.data)).toBe("alphabetagamma");
       expect(Array.from(nameBufs.validity!)).toEqual([1, 0, 1, 1]);
 
       const wkbBufs = combined.getColumn("wkb").toBinaryBuffers();
       expect(wkbBufs.isUtf8).toBe(false);
-      expect(Array.from(wkbBufs.offsets)).toEqual([0, 2, 2, 5, 6]);
+      expect(Array.from(wkbBufs.offsets as Uint32Array)).toEqual([0, 2, 2, 5, 6]);
       expect(Array.from(wkbBufs.data)).toEqual([0x01, 0x02, 0xaa, 0xbb, 0xcc, 0xff]);
       expect(Array.from(wkbBufs.validity!)).toEqual([1, 0, 1, 1]);
     }

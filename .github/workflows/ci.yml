@@ -43,6 +43,11 @@ jobs:
       - name: Check edge-spatial-wasm for wasm32-unknown-unknown
         run: cargo check -p edge-spatial-wasm --target wasm32-unknown-unknown
 
+      - name: Install JS devDependencies and typecheck
+        run: |
+          bun install --frozen-lockfile
+          bun run typecheck
+
       - name: Test tooling scripts
         run: bun test scripts/
 

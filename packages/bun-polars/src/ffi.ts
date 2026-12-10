@@ -359,8 +359,10 @@ export function encodeJson(value: unknown | undefined): Uint8Array {
   return textEncoder.encode(JSON.stringify(value));
 }
 
-export function bufPtr(buf: ArrayBufferView | null | undefined): Pointer | null {
-  if (!buf || buf.byteLength === 0) {
+export function bufPtr(
+  buf: Parameters<typeof ptr>[0] | null | undefined,
+): Pointer | null {
+  if (!buf || (ArrayBuffer.isView(buf) && buf.byteLength === 0)) {
     return null;
   }
   return ptr(buf);
