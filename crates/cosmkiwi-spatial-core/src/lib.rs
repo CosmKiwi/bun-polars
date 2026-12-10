@@ -17,9 +17,9 @@ pub const fn core_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-/// Returns `true` when compiled with the `parallel` (`rayon`) feature enabled.
+/// Returns `true` when compiled with the `parallel` (`rayon`) feature enabled on non-WASM targets.
 pub const fn is_parallel_enabled() -> bool {
-    cfg!(feature = "parallel")
+    cfg!(all(feature = "parallel", not(target_arch = "wasm32")))
 }
 
 #[cfg(test)]

@@ -287,9 +287,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wasm_crate_disables_parallel_feature() {
-        assert!(!is_parallel_enabled());
+    fn wasm_crate_reports_core_version() {
         assert!(!spatial_core_version().is_empty());
+        // Note: `cargo test --workspace` unifies features with `bun-polars-ffi` (enabling `parallel`).
+        // On `wasm32`, `parallel` is always disabled regardless of Cargo feature unification.
+        #[cfg(target_arch = "wasm32")]
+        assert!(!is_parallel_enabled());
     }
 
     #[test]
