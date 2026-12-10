@@ -1,7 +1,7 @@
 //! R-Tree spatial index (`rstar`) + `geo::PreparedGeometry` point-in-polygon matching.
 
 use geo::{BoundingRect, Centroid, Contains, Geometry, LineString, MultiPolygon, Point, Polygon};
-use rstar::{RTree, RTreeObject, AABB};
+use rstar::{AABB, RTree, RTreeObject};
 
 use crate::par;
 use crate::wkb_io::parse_wkb;

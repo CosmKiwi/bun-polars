@@ -415,10 +415,10 @@ pub fn series_from_binary_buffers(
         return Err(format!("offsets buffer cannot be empty for '{name}'"));
     }
     let len = offsets.len() - 1;
-    if let Some(mask) = validity {
-        if mask.len() != len {
-            return Err(format!("validity mask length mismatch for '{name}'"));
-        }
+    if let Some(mask) = validity
+        && mask.len() != len
+    {
+        return Err(format!("validity mask length mismatch for '{name}'"));
     }
 
     if is_utf8 {

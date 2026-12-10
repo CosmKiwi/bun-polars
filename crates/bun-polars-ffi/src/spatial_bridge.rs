@@ -5,14 +5,14 @@
 //! into Polars `DataFrame`s or raw `TypedArray` byte payloads.
 
 use cosmkiwi_spatial_core::clipping::{
-    allocate_lines_to_polygons, clip_to_bounds, AllocateOpts, AllocationMode, BoundaryMode,
+    AllocateOpts, AllocationMode, BoundaryMode, allocate_lines_to_polygons, clip_to_bounds,
 };
-use cosmkiwi_spatial_core::length::{batch_geometry_length_wkb, CrsMode};
+use cosmkiwi_spatial_core::length::{CrsMode, batch_geometry_length_wkb};
 use cosmkiwi_spatial_core::network::{
     CycleHandling, NetworkGraph, ShortestPathResult, TraceDirection, TraceOpts,
 };
 use cosmkiwi_spatial_core::spatial_index::{MatchStrategy, SpatialIndex};
-use cosmkiwi_spatial_core::triangulate::{triangulate_polygons_wkb, TriangulationResult};
+use cosmkiwi_spatial_core::triangulate::{TriangulationResult, triangulate_polygons_wkb};
 use polars::prelude::*;
 use serde::{Deserialize, Serialize};
 

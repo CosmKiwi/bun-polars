@@ -21,9 +21,9 @@ use crate::registry::HandleEntry;
 ///
 /// # Safety
 /// `out_ptr` and `out_len` must be valid, non-null writable pointers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_version(out_ptr: *mut *mut u8, out_len: *mut usize) -> i32 {
-    abi::ffi_try(|| {
+    abi::ffi_try(|| unsafe {
         let bytes = env!("CARGO_PKG_VERSION").as_bytes().to_vec();
         abi::write_owned_bytes(bytes, out_ptr, out_len)
     })
@@ -33,9 +33,9 @@ pub unsafe extern "C" fn bp_version(out_ptr: *mut *mut u8, out_len: *mut usize) 
 ///
 /// # Safety
 /// `out_ptr` and `out_len` must be valid, non-null writable pointers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_polars_version(out_ptr: *mut *mut u8, out_len: *mut usize) -> i32 {
-    abi::ffi_try(|| {
+    abi::ffi_try(|| unsafe {
         let bytes = polars_compat::polars_version().as_bytes().to_vec();
         abi::write_owned_bytes(bytes, out_ptr, out_len)
     })
@@ -45,10 +45,10 @@ pub unsafe extern "C" fn bp_polars_version(out_ptr: *mut *mut u8, out_len: *mut 
 ///
 /// # Safety
 /// `out_ptr` and `out_len` must be valid, non-null writable pointers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_last_error(out_ptr: *mut *mut u8, out_len: *mut usize) -> i32 {
     let msg = abi::get_last_error();
-    match abi::write_owned_bytes(msg.into_bytes(), out_ptr, out_len) {
+    match unsafe { abi::write_owned_bytes(msg.into_bytes(), out_ptr, out_len) } {
         Ok(()) => 0,
         Err(_) => -1,
     }
@@ -58,13 +58,13 @@ pub unsafe extern "C" fn bp_last_error(out_ptr: *mut *mut u8, out_len: *mut usiz
 ///
 /// # Safety
 /// `ptr` and `len` must match an unfreed buffer returned by this library.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_free_bytes(ptr: *mut u8, len: usize) {
-    abi::free_owned_bytes(ptr, len);
+    unsafe { abi::free_owned_bytes(ptr, len) };
 }
 
 /// Disposes a generational handle. Safe to call multiple times (stale handles are ignored).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn bp_dispose_handle(handle: u64) -> i32 {
     abi::ffi_try(|| {
         let _ = registry::remove(handle);
@@ -73,13 +73,13 @@ pub extern "C" fn bp_dispose_handle(handle: u64) -> i32 {
 }
 
 /// Returns the number of live handles currently stored in the registry.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn bp_live_handle_count() -> u64 {
     registry::live_count() as u64
 }
 
 /// Verifies that Polars and `cosmkiwi-spatial-core` link and execute cleanly.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn bp_smoke_test() -> i32 {
     abi::ffi_try(|| {
         let h = polars_compat::smoke_dataframe_height()?;
@@ -103,9 +103,9 @@ pub extern "C" fn bp_smoke_test() -> i32 {
 ///
 /// # Safety
 /// `path_ptr` must be valid for `path_len` UTF-8 bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_scan_parquet(path_ptr: *const u8, path_len: usize) -> u64 {
-    abi::ffi_try_handle(|| {
+    abi::ffi_try_handle(|| unsafe {
         let path = abi::read_str(path_ptr, path_len)?;
         let lf = polars_compat::scan_parquet(path)?;
         Ok(registry::insert(HandleEntry::LazyFrame(Box::new(lf))))
@@ -116,14 +116,14 @@ pub unsafe extern "C" fn bp_scan_parquet(path_ptr: *const u8, path_len: usize) -
 ///
 /// # Safety
 /// Input pointers must be valid for their respective byte lengths.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_read_parquet(
     path_ptr: *const u8,
     path_len: usize,
     opts_ptr: *const u8,
     opts_len: usize,
 ) -> u64 {
-    abi::ffi_try_handle(|| {
+    abi::ffi_try_handle(|| unsafe {
         let path = abi::read_str(path_ptr, path_len)?;
         let opts: ReadParquetOpts = abi::read_optional_json(opts_ptr, opts_len)?;
         let df = polars_compat::read_parquet(path, &opts)?;
@@ -135,14 +135,14 @@ pub unsafe extern "C" fn bp_read_parquet(
 ///
 /// # Safety
 /// Input pointers must be valid for their respective byte lengths.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_scan_csv(
     path_ptr: *const u8,
     path_len: usize,
     opts_ptr: *const u8,
     opts_len: usize,
 ) -> u64 {
-    abi::ffi_try_handle(|| {
+    abi::ffi_try_handle(|| unsafe {
         let path = abi::read_str(path_ptr, path_len)?;
         let opts: CsvOpts = abi::read_optional_json(opts_ptr, opts_len)?;
         let lf = polars_compat::scan_csv(path, &opts)?;
@@ -154,14 +154,14 @@ pub unsafe extern "C" fn bp_scan_csv(
 ///
 /// # Safety
 /// Input pointers must be valid for their respective byte lengths.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_read_csv(
     path_ptr: *const u8,
     path_len: usize,
     opts_ptr: *const u8,
     opts_len: usize,
 ) -> u64 {
-    abi::ffi_try_handle(|| {
+    abi::ffi_try_handle(|| unsafe {
         let path = abi::read_str(path_ptr, path_len)?;
         let opts: CsvOpts = abi::read_optional_json(opts_ptr, opts_len)?;
         let df = polars_compat::read_csv(path, &opts)?;
@@ -173,9 +173,9 @@ pub unsafe extern "C" fn bp_read_csv(
 ///
 /// # Safety
 /// `bytes_ptr` must be valid for `bytes_len` bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_read_ndjson(bytes_ptr: *const u8, bytes_len: usize) -> u64 {
-    abi::ffi_try_handle(|| {
+    abi::ffi_try_handle(|| unsafe {
         let bytes = abi::read_bytes(bytes_ptr, bytes_len)?;
         let df = polars_compat::read_ndjson(bytes)?;
         Ok(registry::insert(HandleEntry::DataFrame(df)))
@@ -186,9 +186,9 @@ pub unsafe extern "C" fn bp_read_ndjson(bytes_ptr: *const u8, bytes_len: usize) 
 ///
 /// # Safety
 /// `bytes_ptr` must be valid for `bytes_len` bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_read_ipc(bytes_ptr: *const u8, bytes_len: usize) -> u64 {
-    abi::ffi_try_handle(|| {
+    abi::ffi_try_handle(|| unsafe {
         let bytes = abi::read_bytes(bytes_ptr, bytes_len)?;
         let df = polars_compat::read_ipc(bytes)?;
         Ok(registry::insert(HandleEntry::DataFrame(df)))
@@ -199,13 +199,13 @@ pub unsafe extern "C" fn bp_read_ipc(bytes_ptr: *const u8, bytes_len: usize) -> 
 ///
 /// # Safety
 /// `out_ptr` and `out_len` must be valid, non-null writable pointers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_write_ipc(
     df_handle: u64,
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    abi::ffi_try(|| {
+    abi::ffi_try(|| unsafe {
         let mut df = registry::clone_df(df_handle)?;
         let bytes = polars_compat::write_ipc(&mut df)?;
         abi::write_owned_bytes(bytes, out_ptr, out_len)
@@ -216,7 +216,7 @@ pub unsafe extern "C" fn bp_write_ipc(
 ///
 /// # Safety
 /// Input pointers must be valid for their respective byte lengths.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_write_parquet(
     df_handle: u64,
     path_ptr: *const u8,
@@ -224,7 +224,7 @@ pub unsafe extern "C" fn bp_write_parquet(
     opts_ptr: *const u8,
     opts_len: usize,
 ) -> i32 {
-    abi::ffi_try(|| {
+    abi::ffi_try(|| unsafe {
         let path = abi::read_str(path_ptr, path_len)?;
         let opts: WriteParquetOpts = abi::read_optional_json(opts_ptr, opts_len)?;
         let mut df = registry::clone_df(df_handle)?;
@@ -236,7 +236,7 @@ pub unsafe extern "C" fn bp_write_parquet(
 ///
 /// # Safety
 /// Input pointers must be valid for their respective byte lengths.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_sink_parquet(
     lf_handle: u64,
     path_ptr: *const u8,
@@ -244,7 +244,7 @@ pub unsafe extern "C" fn bp_sink_parquet(
     opts_ptr: *const u8,
     opts_len: usize,
 ) -> i32 {
-    abi::ffi_try(|| {
+    abi::ffi_try(|| unsafe {
         let path = abi::read_str(path_ptr, path_len)?;
         let opts: WriteParquetOpts = abi::read_optional_json(opts_ptr, opts_len)?;
         let lf = registry::clone_as_lazy(lf_handle)?;
@@ -253,7 +253,7 @@ pub unsafe extern "C" fn bp_sink_parquet(
 }
 
 /// Creates an empty `DataFrame` handle for incremental columnar construction (`fromColumns`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn bp_df_empty() -> u64 {
     abi::ffi_try_handle(|| Ok(registry::insert(HandleEntry::DataFrame(DataFrame::empty()))))
 }
@@ -262,7 +262,7 @@ pub extern "C" fn bp_df_empty() -> u64 {
 ///
 /// # Safety
 /// Input pointers must be valid for their respective byte lengths.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_df_append_typed_col(
     df_handle: u64,
     name_ptr: *const u8,
@@ -274,7 +274,7 @@ pub unsafe extern "C" fn bp_df_append_typed_col(
     validity_ptr: *const u8,
     validity_len: usize,
 ) -> i32 {
-    abi::ffi_try(|| {
+    abi::ffi_try(|| unsafe {
         let name = abi::read_str(name_ptr, name_len)?;
         let raw = abi::read_bytes(data_ptr, data_byte_len)?;
         let validity = if validity_len > 0 {
@@ -295,7 +295,7 @@ pub unsafe extern "C" fn bp_df_append_typed_col(
 ///
 /// # Safety
 /// Input pointers must be valid for their respective lengths.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_df_append_binary_col(
     df_handle: u64,
     name_ptr: *const u8,
@@ -308,7 +308,7 @@ pub unsafe extern "C" fn bp_df_append_binary_col(
     validity_ptr: *const u8,
     validity_len: usize,
 ) -> i32 {
-    abi::ffi_try(|| {
+    abi::ffi_try(|| unsafe {
         let name = abi::read_str(name_ptr, name_len)?;
         if offsets_len == 0 || offsets_ptr.is_null() {
             return Err("offsets buffer cannot be null or empty".to_string());
@@ -335,7 +335,7 @@ pub unsafe extern "C" fn bp_df_append_binary_col(
 // ---------------------------------------------------------------------------
 
 /// Materializes a `LazyFrame` into a `DataFrame` handle.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn bp_lf_collect(lf_handle: u64, streaming: u8) -> u64 {
     abi::ffi_try_handle(|| {
         let lf = registry::clone_as_lazy(lf_handle)?;
@@ -345,7 +345,7 @@ pub extern "C" fn bp_lf_collect(lf_handle: u64, streaming: u8) -> u64 {
 }
 
 /// Converts a `DataFrame` handle into a `LazyFrame` handle without disposing the original.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn bp_df_lazy(df_handle: u64) -> u64 {
     abi::ffi_try_handle(|| {
         let df = registry::clone_df(df_handle)?;
@@ -359,13 +359,13 @@ pub extern "C" fn bp_df_lazy(df_handle: u64) -> u64 {
 ///
 /// # Safety
 /// `handles_ptr` must be valid for `handles_len` `u64` elements.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_df_concat(
     handles_ptr: *const u64,
     handles_len: usize,
     how_tag: u8,
 ) -> u64 {
-    abi::ffi_try_handle(|| {
+    abi::ffi_try_handle(|| unsafe {
         if handles_len == 0 || handles_ptr.is_null() {
             return Err("concat requires at least one DataFrame handle".to_string());
         }
@@ -383,13 +383,13 @@ pub unsafe extern "C" fn bp_df_concat(
 ///
 /// # Safety
 /// `handles_ptr` must be valid for `handles_len` `u64` elements.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_lf_concat(
     handles_ptr: *const u64,
     handles_len: usize,
     how_tag: u8,
 ) -> u64 {
-    abi::ffi_try_handle(|| {
+    abi::ffi_try_handle(|| unsafe {
         if handles_len == 0 || handles_ptr.is_null() {
             return Err("concat requires at least one LazyFrame handle".to_string());
         }
@@ -407,9 +407,9 @@ pub unsafe extern "C" fn bp_lf_concat(
 ///
 /// # Safety
 /// `out_height` must be a valid, non-null writable pointer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_df_height(df_handle: u64, out_height: *mut u64) -> i32 {
-    abi::ffi_try(|| {
+    abi::ffi_try(|| unsafe {
         if out_height.is_null() {
             return Err("null out_height pointer".to_string());
         }
@@ -423,13 +423,13 @@ pub unsafe extern "C" fn bp_df_height(df_handle: u64, out_height: *mut u64) -> i
 ///
 /// # Safety
 /// `out_ptr` and `out_len` must be valid, non-null writable pointers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_df_schema_json(
     df_handle: u64,
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    abi::ffi_try(|| {
+    abi::ffi_try(|| unsafe {
         let fields = registry::with_df(df_handle, |df| Ok(polars_compat::schema_fields(df)))?;
         let json = serde_json::to_vec(&fields).map_err(|e| e.to_string())?;
         abi::write_owned_bytes(json, out_ptr, out_len)
@@ -437,7 +437,7 @@ pub unsafe extern "C" fn bp_df_schema_json(
 }
 
 /// Slices a `DataFrame` and returns a new `DataFrame` handle.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn bp_df_slice(df_handle: u64, offset: i64, len: u64) -> u64 {
     abi::ffi_try_handle(|| {
         let sliced = registry::with_df(df_handle, |df| Ok(df.slice(offset, len as usize)))?;
@@ -449,7 +449,7 @@ pub extern "C" fn bp_df_slice(df_handle: u64, offset: i64, len: u64) -> u64 {
 ///
 /// # Safety
 /// `out_ptr` and `out_len` must be valid, non-null writable pointers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_df_rows_json(
     df_handle: u64,
     offset: i64,
@@ -457,7 +457,7 @@ pub unsafe extern "C" fn bp_df_rows_json(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    abi::ffi_try(|| {
+    abi::ffi_try(|| unsafe {
         let json = registry::with_df(df_handle, |df| {
             polars_compat::rows_to_json(df, offset, len as usize)
         })?;
@@ -481,7 +481,7 @@ struct NamedTableRef {
 ///
 /// # Safety
 /// Input pointers must be valid for their respective byte lengths.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_sql_execute(
     self_handle: u64,
     query_ptr: *const u8,
@@ -489,7 +489,7 @@ pub unsafe extern "C" fn bp_sql_execute(
     tables_ptr: *const u8,
     tables_len: usize,
 ) -> u64 {
-    abi::ffi_try_handle(|| {
+    abi::ffi_try_handle(|| unsafe {
         let query = abi::read_str(query_ptr, query_len)?;
         let table_refs: Vec<NamedTableRef> = abi::read_optional_json(tables_ptr, tables_len)?;
 
@@ -520,13 +520,13 @@ pub unsafe extern "C" fn bp_sql_execute(
 ///
 /// # Safety
 /// `opts_ptr` must be valid for `opts_len` UTF-8 JSON bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_df_with_hash64(
     df_handle: u64,
     opts_ptr: *const u8,
     opts_len: usize,
 ) -> u64 {
-    abi::ffi_try_handle(|| {
+    abi::ffi_try_handle(|| unsafe {
         let opts: scalars::Hash64Opts = abi::read_json(opts_ptr, opts_len)?;
         let out_df = registry::with_df(df_handle, |df| scalars::with_hash64(df, &opts))?;
         Ok(registry::insert(HandleEntry::DataFrame(out_df)))
@@ -537,13 +537,13 @@ pub unsafe extern "C" fn bp_df_with_hash64(
 ///
 /// # Safety
 /// `opts_ptr` must be valid for `opts_len` UTF-8 JSON bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_df_with_unix_date(
     df_handle: u64,
     opts_ptr: *const u8,
     opts_len: usize,
 ) -> u64 {
-    abi::ffi_try_handle(|| {
+    abi::ffi_try_handle(|| unsafe {
         let opts: scalars::UnixDateOpts = abi::read_json(opts_ptr, opts_len)?;
         let out_df = registry::with_df(df_handle, |df| scalars::with_unix_date(df, &opts))?;
         Ok(registry::insert(HandleEntry::DataFrame(out_df)))
@@ -558,7 +558,7 @@ pub unsafe extern "C" fn bp_df_with_unix_date(
 ///
 /// # Safety
 /// All input and output pointers must be valid.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_df_col_to_typed_array(
     df_handle: u64,
     name_ptr: *const u8,
@@ -572,7 +572,7 @@ pub unsafe extern "C" fn bp_df_col_to_typed_array(
     out_val_ptr: *mut *mut u8,
     out_val_len: *mut usize,
 ) -> i32 {
-    abi::ffi_try(|| {
+    abi::ffi_try(|| unsafe {
         let col_name = abi::read_str(name_ptr, name_len)?;
         let opts: export::ToTypedArrayOpts = abi::read_optional_json(opts_ptr, opts_len)?;
         let exported = registry::with_df(df_handle, |df| {
@@ -595,7 +595,7 @@ pub unsafe extern "C" fn bp_df_col_to_typed_array(
 ///
 /// # Safety
 /// All input and output pointers must be valid.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_df_col_to_binary_buffers(
     df_handle: u64,
     name_ptr: *const u8,
@@ -609,7 +609,7 @@ pub unsafe extern "C" fn bp_df_col_to_binary_buffers(
     out_val_ptr: *mut *mut u8,
     out_val_len: *mut usize,
 ) -> i32 {
-    abi::ffi_try(|| {
+    abi::ffi_try(|| unsafe {
         let col_name = abi::read_str(name_ptr, name_len)?;
         let exported =
             registry::with_df(df_handle, |df| export::export_binary_buffers(df, col_name))?;
@@ -635,7 +635,7 @@ pub unsafe extern "C" fn bp_df_col_to_binary_buffers(
 ///
 /// # Safety
 /// Input pointers must be valid for their respective UTF-8 byte lengths.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_spatial_index_from_df(
     df_handle: u64,
     id_col_ptr: *const u8,
@@ -643,7 +643,7 @@ pub unsafe extern "C" fn bp_spatial_index_from_df(
     geom_col_ptr: *const u8,
     geom_col_len: usize,
 ) -> u64 {
-    abi::ffi_try_handle(|| {
+    abi::ffi_try_handle(|| unsafe {
         let id_col = abi::read_str(id_col_ptr, id_col_len)?;
         let geom_col = abi::read_str(geom_col_ptr, geom_col_len)?;
         let idx = registry::with_df(df_handle, |df| {
@@ -657,7 +657,7 @@ pub unsafe extern "C" fn bp_spatial_index_from_df(
 ///
 /// # Safety
 /// Input pointers must be valid for their respective UTF-8 byte lengths.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_spatial_index_query_points(
     idx_handle: u64,
     df_handle: u64,
@@ -668,7 +668,7 @@ pub unsafe extern "C" fn bp_spatial_index_query_points(
     target_col_ptr: *const u8,
     target_col_len: usize,
 ) -> u64 {
-    abi::ffi_try_handle(|| {
+    abi::ffi_try_handle(|| unsafe {
         let x_col = abi::read_str(x_col_ptr, x_col_len)?;
         let y_col = abi::read_str(y_col_ptr, y_col_len)?;
         let target_col = abi::read_str(target_col_ptr, target_col_len)?;
@@ -684,7 +684,7 @@ pub unsafe extern "C" fn bp_spatial_index_query_points(
 ///
 /// # Safety
 /// Input pointers must be valid for their respective UTF-8 byte lengths.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_spatial_index_query_wkb(
     idx_handle: u64,
     df_handle: u64,
@@ -695,7 +695,7 @@ pub unsafe extern "C" fn bp_spatial_index_query_wkb(
     strategy_ptr: *const u8,
     strategy_len: usize,
 ) -> u64 {
-    abi::ffi_try_handle(|| {
+    abi::ffi_try_handle(|| unsafe {
         let geom_col = abi::read_str(geom_col_ptr, geom_col_len)?;
         let target_col = abi::read_str(target_col_ptr, target_col_len)?;
         let strategy = abi::read_str(strategy_ptr, strategy_len)?;
@@ -711,7 +711,7 @@ pub unsafe extern "C" fn bp_spatial_index_query_wkb(
 ///
 /// # Safety
 /// Input pointers must be valid for their respective UTF-8 byte lengths.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_df_geometry_length(
     df_handle: u64,
     geom_col_ptr: *const u8,
@@ -721,7 +721,7 @@ pub unsafe extern "C" fn bp_df_geometry_length(
     crs_ptr: *const u8,
     crs_len: usize,
 ) -> u64 {
-    abi::ffi_try_handle(|| {
+    abi::ffi_try_handle(|| unsafe {
         let geom_col = abi::read_str(geom_col_ptr, geom_col_len)?;
         let target_col = abi::read_str(target_col_ptr, target_col_len)?;
         let crs = abi::read_str(crs_ptr, crs_len)?;
@@ -736,14 +736,14 @@ pub unsafe extern "C" fn bp_df_geometry_length(
 ///
 /// # Safety
 /// `opts_ptr` must be valid for `opts_len` UTF-8 JSON bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_df_allocate_lines(
     df_handle: u64,
     idx_handle: u64,
     opts_ptr: *const u8,
     opts_len: usize,
 ) -> u64 {
-    abi::ffi_try_handle(|| {
+    abi::ffi_try_handle(|| unsafe {
         let req: spatial_bridge::AllocateLinesRequest = abi::read_json(opts_ptr, opts_len)?;
         let df = registry::clone_df(df_handle)?;
         let out_df = registry::with_spatial_index(idx_handle, |idx| {
@@ -757,7 +757,7 @@ pub unsafe extern "C" fn bp_df_allocate_lines(
 ///
 /// # Safety
 /// Input pointers must be valid for their respective UTF-8 byte lengths.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_df_clip_to_bounds(
     df_handle: u64,
     geom_col_ptr: *const u8,
@@ -769,7 +769,7 @@ pub unsafe extern "C" fn bp_df_clip_to_bounds(
     max_x: f64,
     max_y: f64,
 ) -> u64 {
-    abi::ffi_try_handle(|| {
+    abi::ffi_try_handle(|| unsafe {
         let geom_col = abi::read_str(geom_col_ptr, geom_col_len)?;
         let target_col = abi::read_str(target_col_ptr, target_col_len)?;
         let out_df = registry::with_df(df_handle, |df| {
@@ -789,7 +789,7 @@ pub unsafe extern "C" fn bp_df_clip_to_bounds(
 ///
 /// # Safety
 /// All input and output pointers must be valid.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_df_triangulate_polygons(
     df_handle: u64,
     geom_col_ptr: *const u8,
@@ -801,7 +801,7 @@ pub unsafe extern "C" fn bp_df_triangulate_polygons(
     out_offsets_ptr: *mut *mut u8,
     out_offsets_len: *mut usize,
 ) -> i32 {
-    abi::ffi_try(|| {
+    abi::ffi_try(|| unsafe {
         let geom_col = abi::read_str(geom_col_ptr, geom_col_len)?;
         let res = registry::with_df(df_handle, |df| {
             spatial_bridge::df_triangulate_polygons(df, geom_col)
@@ -826,13 +826,13 @@ pub unsafe extern "C" fn bp_df_triangulate_polygons(
 ///
 /// # Safety
 /// `opts_ptr` must be valid for `opts_len` UTF-8 JSON bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_network_from_edges(
     df_handle: u64,
     opts_ptr: *const u8,
     opts_len: usize,
 ) -> u64 {
-    abi::ffi_try_handle(|| {
+    abi::ffi_try_handle(|| unsafe {
         let req: spatial_bridge::NetworkFromEdgesRequest = abi::read_json(opts_ptr, opts_len)?;
         let net = registry::with_df(df_handle, |df| {
             spatial_bridge::network_from_edges_df(df, &req)
@@ -845,13 +845,13 @@ pub unsafe extern "C" fn bp_network_from_edges(
 ///
 /// # Safety
 /// `opts_ptr` must be valid for `opts_len` UTF-8 JSON bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_network_from_wkb(
     df_handle: u64,
     opts_ptr: *const u8,
     opts_len: usize,
 ) -> u64 {
-    abi::ffi_try_handle(|| {
+    abi::ffi_try_handle(|| unsafe {
         let req: spatial_bridge::NetworkFromWkbRequest = abi::read_json(opts_ptr, opts_len)?;
         let net = registry::with_df(df_handle, |df| {
             spatial_bridge::network_from_wkb_df(df, &req)
@@ -861,7 +861,7 @@ pub unsafe extern "C" fn bp_network_from_wkb(
 }
 
 /// Computes connected components on a `NetworkGraph`, returning a `DataFrame` handle.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn bp_network_connected_components(net_handle: u64) -> u64 {
     abi::ffi_try_handle(|| {
         let out_df = registry::with_network(net_handle, spatial_bridge::network_components_df)?;
@@ -873,13 +873,13 @@ pub extern "C" fn bp_network_connected_components(net_handle: u64) -> u64 {
 ///
 /// # Safety
 /// `opts_ptr` must be valid for `opts_len` UTF-8 JSON bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_network_trace(
     net_handle: u64,
     opts_ptr: *const u8,
     opts_len: usize,
 ) -> u64 {
-    abi::ffi_try_handle(|| {
+    abi::ffi_try_handle(|| unsafe {
         let req: spatial_bridge::NetworkTraceRequest = abi::read_json(opts_ptr, opts_len)?;
         let out_df = registry::with_network(net_handle, |net| {
             spatial_bridge::network_trace_df(net, &req)
@@ -892,14 +892,14 @@ pub unsafe extern "C" fn bp_network_trace(
 ///
 /// # Safety
 /// `opts_ptr` must be valid for `opts_len` UTF-8 JSON bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_network_accumulate_flow(
     net_handle: u64,
     df_handle: u64,
     opts_ptr: *const u8,
     opts_len: usize,
 ) -> u64 {
-    abi::ffi_try_handle(|| {
+    abi::ffi_try_handle(|| unsafe {
         let req: spatial_bridge::AccumulateFlowRequest = abi::read_json(opts_ptr, opts_len)?;
         let df = registry::clone_df(df_handle)?;
         let out_df = registry::with_network(net_handle, |net| {
@@ -913,7 +913,7 @@ pub unsafe extern "C" fn bp_network_accumulate_flow(
 ///
 /// # Safety
 /// `out_ptr` and `out_len` must be valid, non-null writable pointers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_network_shortest_path(
     net_handle: u64,
     from_node: u32,
@@ -921,7 +921,7 @@ pub unsafe extern "C" fn bp_network_shortest_path(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    abi::ffi_try(|| {
+    abi::ffi_try(|| unsafe {
         let res = registry::with_network(net_handle, |net| {
             Ok(spatial_bridge::ShortestPathJson::from(
                 net.shortest_path(from_node, to_node),
@@ -936,13 +936,13 @@ pub unsafe extern "C" fn bp_network_shortest_path(
 ///
 /// # Safety
 /// `out_ptr` and `out_len` must be valid, non-null writable pointers.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_network_to_csr(
     net_handle: u64,
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    abi::ffi_try(|| {
+    abi::ffi_try(|| unsafe {
         let bytes = registry::with_network(net_handle, |net| Ok(net.to_csr_bytes()))?;
         abi::write_owned_bytes(bytes, out_ptr, out_len)
     })
@@ -952,9 +952,9 @@ pub unsafe extern "C" fn bp_network_to_csr(
 ///
 /// # Safety
 /// `bytes_ptr` must be valid for `bytes_len` bytes.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn bp_network_from_csr(bytes_ptr: *const u8, bytes_len: usize) -> u64 {
-    abi::ffi_try_handle(|| {
+    abi::ffi_try_handle(|| unsafe {
         let bytes = abi::read_bytes(bytes_ptr, bytes_len)?;
         let net = cosmkiwi_spatial_core::network::NetworkGraph::from_csr_bytes(bytes)?;
         Ok(registry::insert(HandleEntry::NetworkGraph(net)))

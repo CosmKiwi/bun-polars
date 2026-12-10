@@ -7,9 +7,9 @@ use geo::{Coord, Distance, Euclidean, Geometry, Haversine, Point};
 use petgraph::algo::astar;
 use petgraph::graph::{DiGraph, NodeIndex};
 use petgraph::unionfind::UnionFind;
-use rstar::{RTree, RTreeObject, AABB};
+use rstar::{AABB, RTree, RTreeObject};
 
-use crate::length::{geometry_length, CrsMode};
+use crate::length::{CrsMode, geometry_length};
 use crate::wkb_io::parse_wkb;
 
 const CSR_MAGIC: &[u8; 4] = b"CKGR";
@@ -133,10 +133,10 @@ impl NetworkGraph {
         if to_nodes.len() != n || lengths_m.len() != n {
             return Err("from_nodes, to_nodes, and lengths_m must have equal length".to_string());
         }
-        if let Some(open) = is_open {
-            if open.len() != n {
-                return Err("is_open length must match edge count".to_string());
-            }
+        if let Some(open) = is_open
+            && open.len() != n
+        {
+            return Err("is_open length must match edge count".to_string());
         }
 
         let mut max_node = 0u32;
@@ -172,10 +172,10 @@ impl NetworkGraph {
         is_open: Option<&[bool]>,
         directed: bool,
     ) -> Result<Self, String> {
-        if let Some(open) = is_open {
-            if open.len() != wkbs.len() {
-                return Err("is_open length must match geometry count".to_string());
-            }
+        if let Some(open) = is_open
+            && open.len() != wkbs.len()
+        {
+            return Err("is_open length must match geometry count".to_string());
         }
 
         let tol_m = snap_tolerance_m.max(0.0);

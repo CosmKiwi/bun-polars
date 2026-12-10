@@ -25,12 +25,11 @@ fn extract_polars_version(lock_path: &PathBuf) -> Option<String> {
             in_polars_pkg = false;
         } else if trimmed == r#"name = "polars""# {
             in_polars_pkg = true;
-        } else if in_polars_pkg {
-            if let Some(rest) = trimmed.strip_prefix("version = \"") {
-                if let Some(ver) = rest.strip_suffix('"') {
-                    return Some(ver.to_string());
-                }
-            }
+        } else if in_polars_pkg
+            && let Some(rest) = trimmed.strip_prefix("version = \"")
+            && let Some(ver) = rest.strip_suffix('"')
+        {
+            return Some(ver.to_string());
         }
     }
     None

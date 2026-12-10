@@ -1,7 +1,7 @@
 //! Panic-safe FFI boundary, thread-local error channel, and owned byte buffer helpers.
 
 use std::cell::RefCell;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use serde::de::DeserializeOwned;
 
@@ -88,7 +88,7 @@ pub unsafe fn read_bytes<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8], Str
     if ptr.is_null() {
         return Err("null input buffer pointer with non-zero length".to_string());
     }
-    Ok(std::slice::from_raw_parts(ptr, len))
+    Ok(unsafe { std::slice::from_raw_parts(ptr, len) })
 }
 
 /// Reads a UTF-8 string slice passed from JS.
@@ -96,7 +96,7 @@ pub unsafe fn read_bytes<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8], Str
 /// # Safety
 /// If `len > 0`, `ptr` must be non-null and valid for `len` bytes.
 pub unsafe fn read_str<'a>(ptr: *const u8, len: usize) -> Result<&'a str, String> {
-    let bytes = read_bytes(ptr, len)?;
+    let bytes = unsafe { read_bytes(ptr, len)? };
     std::str::from_utf8(bytes).map_err(|e| format!("invalid UTF-8 input across FFI: {e}"))
 }
 
@@ -108,7 +108,7 @@ pub unsafe fn read_optional_json<T: DeserializeOwned + Default>(
     ptr: *const u8,
     len: usize,
 ) -> Result<T, String> {
-    let s = read_str(ptr, len)?;
+    let s = unsafe { read_str(ptr, len)? };
     if s.trim().is_empty() {
         return Ok(T::default());
     }
@@ -120,7 +120,7 @@ pub unsafe fn read_optional_json<T: DeserializeOwned + Default>(
 /// # Safety
 /// If `len > 0`, `ptr` must be non-null and valid for `len` bytes.
 pub unsafe fn read_json<T: DeserializeOwned>(ptr: *const u8, len: usize) -> Result<T, String> {
-    let s = read_str(ptr, len)?;
+    let s = unsafe { read_str(ptr, len)? };
     serde_json::from_str(s).map_err(|e| format!("invalid JSON payload: {e}"))
 }
 
@@ -140,15 +140,19 @@ pub unsafe fn write_owned_bytes(
         return Err("null output pointer passed across FFI".to_string());
     }
     if bytes.is_empty() {
-        *out_ptr = std::ptr::null_mut();
-        *out_len = 0;
+        unsafe {
+            *out_ptr = std::ptr::null_mut();
+            *out_len = 0;
+        }
         return Ok(());
     }
     let boxed = bytes.into_boxed_slice();
     let len = boxed.len();
     let raw = Box::into_raw(boxed) as *mut u8;
-    *out_ptr = raw;
-    *out_len = len;
+    unsafe {
+        *out_ptr = raw;
+        *out_len = len;
+    }
     Ok(())
 }
 
@@ -162,5 +166,5 @@ pub unsafe fn free_owned_bytes(ptr: *mut u8, len: usize) {
         return;
     }
     let slice_ptr = std::ptr::slice_from_raw_parts_mut(ptr, len);
-    let _ = Box::from_raw(slice_ptr);
+    let _ = unsafe { Box::from_raw(slice_ptr) };
 }

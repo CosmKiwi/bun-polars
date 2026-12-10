@@ -2,8 +2,8 @@
 
 [![CI](https://github.com/CosmKiwi/bun-polars/actions/workflows/ci.yml/badge.svg)](https://github.com/CosmKiwi/bun-polars/actions/workflows/ci.yml)
 [![Polars Update Tracker](https://github.com/CosmKiwi/bun-polars/actions/workflows/polars-update.yml/badge.svg)](https://github.com/CosmKiwi/bun-polars/actions/workflows/polars-update.yml)
-[![Rust](https://img.shields.io/badge/Rust-stable%20%28edition%202021%29-orange?logo=rust)](./rust-toolchain.toml)
-[![Rust Polars](https://img.shields.io/badge/Rust%20Polars-0.55-24292e?logo=polars)](https://crates.io/crates/polars)
+[![Rust Edition](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FCosmKiwi%2Fbun-polars%2Fmain%2FCargo.toml&query=%24.workspace.package.edition&label=Rust%20edition&logo=rust&color=orange)](./Cargo.toml)
+[![Rust Polars](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FCosmKiwi%2Fbun-polars%2Fmain%2FCargo.toml&query=%24.workspace.dependencies.polars.version&label=Rust%20Polars&logo=polars&color=24292e)](https://crates.io/crates/polars)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
 Native Rust **Polars SQL / `LazyFrame`**, **geospatial (`cosmkiwi-spatial-core`)**, and **network connectivity** engine for Bun (`bun:ffi`) and Edge/Browser runtimes (`wasm32`).

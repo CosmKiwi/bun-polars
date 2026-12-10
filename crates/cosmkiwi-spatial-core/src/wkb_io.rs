@@ -140,7 +140,7 @@ impl<'a> Cursor<'a> {
                     match self.read_geometry()? {
                         Geometry::Point(p) => pts.push(p),
                         other => {
-                            return Err(format!("expected Point in MultiPoint, got {other:?}"))
+                            return Err(format!("expected Point in MultiPoint, got {other:?}"));
                         }
                     }
                 }

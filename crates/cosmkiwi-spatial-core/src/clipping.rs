@@ -5,7 +5,7 @@ use geo::{
 };
 use rstar::AABB;
 
-use crate::length::{geometry_length, linestring_length, CrsMode};
+use crate::length::{CrsMode, geometry_length, linestring_length};
 use crate::par;
 use crate::spatial_index::SpatialIndex;
 use crate::wkb_io::{encode_wkb, parse_wkb};
@@ -323,7 +323,7 @@ pub fn clip_to_bounds(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use geo::{polygon, LineString};
+    use geo::{LineString, polygon};
 
     #[test]
     fn allocates_crossing_line_with_remainder_and_fast_path() {
@@ -370,14 +370,20 @@ mod tests {
         let l1_rows: Vec<&LineAllocationRow> = rows.iter().filter(|r| r.row_idx == 1).collect();
         let sum_share: f64 = l1_rows.iter().map(|r| r.share).sum();
         assert!((sum_share - 1.0).abs() < 1e-9);
-        assert!(l1_rows
-            .iter()
-            .any(|r| r.poly_id.as_deref() == Some("A") && (r.share - 0.25).abs() < 1e-6));
-        assert!(l1_rows
-            .iter()
-            .any(|r| r.poly_id.as_deref() == Some("B") && (r.share - 0.5).abs() < 1e-6));
-        assert!(l1_rows
-            .iter()
-            .any(|r| r.poly_id.is_none() && (r.share - 0.25).abs() < 1e-6));
+        assert!(
+            l1_rows
+                .iter()
+                .any(|r| r.poly_id.as_deref() == Some("A") && (r.share - 0.25).abs() < 1e-6)
+        );
+        assert!(
+            l1_rows
+                .iter()
+                .any(|r| r.poly_id.as_deref() == Some("B") && (r.share - 0.5).abs() < 1e-6)
+        );
+        assert!(
+            l1_rows
+                .iter()
+                .any(|r| r.poly_id.is_none() && (r.share - 0.25).abs() < 1e-6)
+        );
     }
 }

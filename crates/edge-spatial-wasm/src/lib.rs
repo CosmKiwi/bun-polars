@@ -4,7 +4,7 @@
 //! `SharedArrayBuffer` dependencies and clean ESM + `.d.ts` bindings via `wasm-bindgen --target bundler|web`.
 
 use cosmkiwi_spatial_core::clipping::clip_to_bounds;
-use cosmkiwi_spatial_core::length::{batch_geometry_length_wkb, CrsMode};
+use cosmkiwi_spatial_core::length::{CrsMode, batch_geometry_length_wkb};
 use cosmkiwi_spatial_core::network::{NetworkGraph, TraceDirection, TraceOpts};
 use cosmkiwi_spatial_core::spatial_index::SpatialIndex as CoreSpatialIndex;
 use cosmkiwi_spatial_core::triangulate::triangulate_polygons_wkb;
