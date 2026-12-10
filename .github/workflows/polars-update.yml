@@ -109,6 +109,9 @@ jobs:
           if [ -f Cargo.lock ]; then
             git add Cargo.lock
           fi
+          if [ -f README.md ]; then
+            git add README.md
+          fi
           git commit -m "chore(deps): update polars to ${TARGET}"
           git push --force origin "$BRANCH"
 

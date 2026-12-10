@@ -25,6 +25,12 @@ export interface UpdatePlan {
 
 const POLARS_REPO = "https://github.com/pola-rs/polars.git";
 const POLARS_ENTRY_RE = /(polars\s*=\s*\{\s*)([^}\n]+?)(,\s*default-features\s*=)/;
+const README_POLARS_BADGE_RE = /(https:\/\/img\.shields\.io\/badge\/Rust%20Polars-)([^?-]+)(-24292e\?logo=polars)/;
+
+export function updateReadmePolarsBadge(readme: string, targetLabel: string): string {
+  const escaped = encodeURIComponent(targetLabel.replace(/-/g, "--"));
+  return readme.replace(README_POLARS_BADGE_RE, `$1${escaped}$3`);
+}
 
 export function parseCurrentPolarsSpec(cargoToml: string): string {
   const match = cargoToml.match(POLARS_ENTRY_RE);
@@ -159,6 +165,16 @@ async function main() {
 
   if (apply && plan.needsUpdate) {
     writeFileSync(cargoTomlPath, plan.updatedCargoToml, "utf8");
+    const readmePath = resolve(import.meta.dir, "../README.md");
+    try {
+      const readme = readFileSync(readmePath, "utf8");
+      const updatedReadme = updateReadmePolarsBadge(readme, plan.targetLabel);
+      if (updatedReadme !== readme) {
+        writeFileSync(readmePath, updatedReadme, "utf8");
+      }
+    } catch {
+      // README.md is optional
+    }
   }
 
   console.log(

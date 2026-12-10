@@ -3,6 +3,7 @@ import {
   isGitSha,
   parseCurrentPolarsSpec,
   planCargoTomlUpdate,
+  updateReadmePolarsBadge,
 } from "./check-polars-update";
 
 const SAMPLE_CARGO_TOML = `[workspace.dependencies]
@@ -64,5 +65,11 @@ describe("check-polars-update", () => {
     expect(isGitSha("a1b2c3d")).toBe(true);
     expect(isGitSha("py-2.2.0")).toBe(false);
     expect(isGitSha("rs-0.56.0")).toBe(false);
+  });
+
+  test("updates README Polars badge for both versions and hyphenated git tags", () => {
+    const sample = "[![Rust Polars](https://img.shields.io/badge/Rust%20Polars-0.55-24292e?logo=polars)](./Cargo.toml)";
+    expect(updateReadmePolarsBadge(sample, "0.56.0")).toContain("Rust%20Polars-0.56.0-24292e");
+    expect(updateReadmePolarsBadge(sample, "py-2.2.0")).toContain("Rust%20Polars-py--2.2.0-24292e");
   });
 });
