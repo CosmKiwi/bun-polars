@@ -1,0 +1,17 @@
+{
+  "name": "bun-polars-workspace",
+  "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build:rust": "cargo build --release -p bun-polars-ffi",
+    "build:rust:debug": "cargo build -p bun-polars-ffi",
+    "build:wasm": "cargo check -p edge-spatial-wasm --target wasm32-unknown-unknown",
+    "test:rust": "cargo test --workspace",
+    "test:ts": "bun test packages/bun-polars/test",
+    "test:contract": "bun test packages/bun-polars/test/contract",
+    "typecheck": "bunx tsc --noEmit",
+    "check:polars": "bun scripts/check-polars-update.ts"
+  }
+}

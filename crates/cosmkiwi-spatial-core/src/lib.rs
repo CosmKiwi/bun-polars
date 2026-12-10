@@ -1,0 +1,35 @@
+//! Pure-Rust geospatial and network connectivity primitives.
+//!
+//! This crate has zero dependencies on Polars, Bun FFI, or `wasm-bindgen`,
+//! allowing it to compile cleanly to both native targets (with `parallel`
+//! enabled) and `wasm32-unknown-unknown` (single-threaded).
+
+pub mod par;
+
+/// Returns the crate version string.
+pub const fn core_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+/// Returns `true` when compiled with the `parallel` (`rayon`) feature enabled.
+pub const fn is_parallel_enabled() -> bool {
+    cfg!(feature = "parallel")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn par_map_matches_sequential_order() {
+        let input: Vec<u32> = (0..100).collect();
+        let output = par::map_slice(&input, |&x| x * 2 + 1);
+        let expected: Vec<u32> = input.iter().map(|&x| x * 2 + 1).collect();
+        assert_eq!(output, expected);
+    }
+
+    #[test]
+    fn core_version_is_non_empty() {
+        assert!(!core_version().is_empty());
+    }
+}

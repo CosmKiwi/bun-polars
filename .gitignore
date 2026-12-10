@@ -1,0 +1,25 @@
+# Build artifacts
+/target
+**/target
+/dist
+**/dist
+/pkg
+**/pkg
+
+# Dependencies
+node_modules/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+
+# Logs & temp
+*.log
+tmp/
+.env
+.env.*

@@ -1,0 +1,170 @@
+name: Track Upstream Polars Releases
+
+on:
+  schedule:
+    # Weekly on Mondays at 06:00 UTC
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      polars_version:
+        description: "Optional crates.io Polars version (e.g. 0.56.0). Leave blank to check latest crates.io."
+        required: false
+        type: string
+      polars_rev:
+        description: "Optional pola-rs/polars git tag or commit SHA (e.g. py-2.2.0). Overrides polars_version."
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check-and-bump:
+    name: Check & verify Polars update
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Resolve target Polars version and update Cargo.toml
+        id: check
+        shell: bash
+        run: |
+          ARGS=("--apply" "--github-output")
+          if [ -n "${{ inputs.polars_rev }}" ]; then
+            ARGS+=("--rev" "${{ inputs.polars_rev }}")
+          elif [ -n "${{ inputs.polars_version }}" ]; then
+            ARGS+=("--version" "${{ inputs.polars_version }}")
+          fi
+          bun scripts/check-polars-update.ts "${ARGS[@]}"
+
+      - name: Update Cargo.lock and run compatibility suite
+        if: steps.check.outputs.needs_update == 'true'
+        id: verify
+        shell: bash
+        run: |
+          set +e
+          LOG_FILE="polars-upgrade.log"
+          : > "$LOG_FILE"
+
+          run_step() {
+            local label="$1"
+            shift
+            echo "=== $label ===" | tee -a "$LOG_FILE"
+            "$@" 2>&1 | tee -a "$LOG_FILE"
+            local code=${PIPESTATUS[0]}
+            if [ $code -ne 0 ]; then
+              echo "FAILED: $label (exit $code)" | tee -a "$LOG_FILE"
+              return $code
+            fi
+            return 0
+          }
+
+          PASSED=true
+          run_step "cargo update -p polars" cargo update -p polars || PASSED=false
+
+          if [ "$PASSED" = "true" ]; then
+            run_step "cargo check --workspace --all-targets" cargo check --workspace --all-targets || PASSED=false
+          fi
+          if [ "$PASSED" = "true" ]; then
+            run_step "cargo clippy --workspace --all-targets -- -D warnings" cargo clippy --workspace --all-targets -- -D warnings || PASSED=false
+          fi
+          if [ "$PASSED" = "true" ]; then
+            run_step "cargo test --workspace" cargo test --workspace || PASSED=false
+          fi
+          if [ "$PASSED" = "true" ]; then
+            run_step "cargo build -p bun-polars-ffi" cargo build -p bun-polars-ffi || PASSED=false
+          fi
+          if [ "$PASSED" = "true" ]; then
+            run_step "bun test packages/bun-polars/test/contract" bun test packages/bun-polars/test/contract || PASSED=false
+          fi
+
+          echo "passed=$PASSED" >> "$GITHUB_OUTPUT"
+
+      - name: Commit bumped Cargo.toml and Cargo.lock
+        if: steps.check.outputs.needs_update == 'true'
+        shell: bash
+        run: |
+          BRANCH="${{ steps.check.outputs.branch_name }}"
+          TARGET="${{ steps.check.outputs.target_label }}"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git checkout -B "$BRANCH"
+          git add Cargo.toml
+          if [ -f Cargo.lock ]; then
+            git add Cargo.lock
+          fi
+          git commit -m "chore(deps): update polars to ${TARGET}"
+          git push --force origin "$BRANCH"
+
+      - name: Open or update PR (Draft on failure)
+        if: steps.check.outputs.needs_update == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          BRANCH="${{ steps.check.outputs.branch_name }}"
+          TARGET="${{ steps.check.outputs.target_label }}"
+          RELEASE_URL="${{ steps.check.outputs.release_url }}"
+          PASSED="${{ steps.verify.outputs.passed }}"
+
+          BODY_FILE="pr-body.md"
+          if [ "$PASSED" = "true" ]; then
+            TITLE="chore(deps): update polars to ${TARGET}"
+            cat > "$BODY_FILE" <<EOF
+          Automated Polars upgrade to **\`${TARGET}\`** (${RELEASE_URL}).
+
+          All compatibility checks passed on \`ubuntu-latest\`:
+          - \`cargo check --workspace --all-targets\`
+          - \`cargo clippy --workspace --all-targets -- -D warnings\`
+          - \`cargo test --workspace\`
+          - \`bun test packages/bun-polars/test/contract\`
+
+          The full cross-platform CI matrix will run on this PR.
+          EOF
+          else
+            TITLE="chore(deps): update polars to ${TARGET} [needs polars_compat fixes]"
+            cat > "$BODY_FILE" <<EOF
+          Automated Polars upgrade to **\`${TARGET}\`** (${RELEASE_URL}) **failed compatibility checks**.
+
+          This **Draft PR** already has \`Cargo.toml\` (and \`Cargo.lock\`) bumped on branch \`${BRANCH}\` so you can check it out directly, patch \`crates/bun-polars-ffi/src/polars_compat.rs\`, and mark ready for review.
+
+          <details>
+          <summary>Compiler / Contract Test Diagnostics (last 200 lines)</summary>
+
+          \`\`\`text
+          $(tail -n 200 polars-upgrade.log)
+          \`\`\`
+
+          </details>
+          EOF
+          fi
+
+          EXISTING_PR=$(gh pr list --head "$BRANCH" --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING_PR" ]; then
+            gh pr edit "$EXISTING_PR" --title "$TITLE" --body-file "$BODY_FILE"
+            if [ "$PASSED" = "true" ]; then
+              gh pr ready "$EXISTING_PR" || true
+            fi
+          else
+            if [ "$PASSED" = "true" ]; then
+              gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file "$BODY_FILE"
+            else
+              gh pr create --draft --base main --head "$BRANCH" --title "$TITLE" --body-file "$BODY_FILE"
+            fi
+          fi

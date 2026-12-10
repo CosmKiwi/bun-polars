@@ -1,0 +1,14 @@
+[package]
+name = "cosmkiwi-spatial-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Pure-Rust geospatial indexing, clipping, triangulation, and network connectivity core (native + wasm32)"
+
+[features]
+default = []
+parallel = ["dep:rayon"]
+
+[dependencies]
+rayon = { workspace = true, optional = true }
