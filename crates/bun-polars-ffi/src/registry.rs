@@ -14,7 +14,7 @@ use slotmap::{DefaultKey, Key, KeyData, SlotMap};
 /// Native objects managed across the `bun:ffi` boundary.
 pub enum HandleEntry {
     DataFrame(DataFrame),
-    LazyFrame(LazyFrame),
+    LazyFrame(Box<LazyFrame>),
     SpatialIndex(SpatialIndex),
     NetworkGraph(NetworkGraph),
 }
@@ -46,7 +46,10 @@ pub fn live_count() -> usize {
 }
 
 /// Borrows a `DataFrame` by handle under a shared read lock.
-pub fn with_df<R>(handle: u64, f: impl FnOnce(&DataFrame) -> Result<R, String>) -> Result<R, String> {
+pub fn with_df<R>(
+    handle: u64,
+    f: impl FnOnce(&DataFrame) -> Result<R, String>,
+) -> Result<R, String> {
     let guard = registry().read();
     match guard.get(to_key(handle)) {
         Some(HandleEntry::DataFrame(df)) => f(df),
@@ -103,7 +106,7 @@ pub fn clone_df(handle: u64) -> Result<DataFrame, String> {
 pub fn clone_as_lazy(handle: u64) -> Result<LazyFrame, String> {
     let guard = registry().read();
     match guard.get(to_key(handle)) {
-        Some(HandleEntry::LazyFrame(lf)) => Ok(lf.clone()),
+        Some(HandleEntry::LazyFrame(lf)) => Ok((**lf).clone()),
         Some(HandleEntry::DataFrame(df)) => Ok(df.clone().lazy()),
         Some(_) => Err(format!("handle {handle} is not a DataFrame or LazyFrame")),
         None => Err(format!("invalid or disposed handle: {handle}")),

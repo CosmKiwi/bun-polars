@@ -53,8 +53,10 @@ pub fn coords_length(flat_xy: &[f64], crs: CrsMode) -> f64 {
         return 0.0;
     }
     let coords: Vec<Coord<f64>> = flat_xy
-        .chunks_exact(2)
-        .map(|pair| Coord { x: pair[0], y: pair[1] })
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[x, y]| Coord { x, y })
         .collect();
     linestring_length(&LineString::new(coords), crs)
 }
@@ -90,8 +92,8 @@ mod tests {
         assert!(meters > 111_000.0 && meters < 111_400.0);
 
         let wkb = encode_wkb(&Geometry::LineString(planar));
-        let batch = batch_geometry_length_wkb(&[Some(wkb.as_slice()), None], CrsMode::Projected)
-            .unwrap();
+        let batch =
+            batch_geometry_length_wkb(&[Some(wkb.as_slice()), None], CrsMode::Projected).unwrap();
         assert_eq!(batch.len(), 2);
         assert!((batch[0].unwrap() - 5.0).abs() < 1e-9);
         assert!(batch[1].is_none());

@@ -152,7 +152,7 @@ impl NetworkGraph {
                 from,
                 to,
                 length_m: lengths_m[i].max(0.0),
-                is_open: is_open.map_or(true, |o| o[i]),
+                is_open: is_open.is_none_or(|o| o[i]),
             });
         }
 
@@ -197,8 +197,12 @@ impl NetworkGraph {
             let mut best: Option<(u32, f64)> = None;
             for cand in tree.locate_in_envelope_intersecting(&env) {
                 let d = match crs {
-                    CrsMode::Projected => Euclidean::distance(Point::from(c), Point::from(cand.coord)),
-                    CrsMode::Geographic => Haversine::distance(Point::from(c), Point::from(cand.coord)),
+                    CrsMode::Projected => {
+                        Euclidean::distance(Point::from(c), Point::from(cand.coord))
+                    }
+                    CrsMode::Geographic => {
+                        Haversine::distance(Point::from(c), Point::from(cand.coord))
+                    }
                 };
                 if d <= tol_m && best.is_none_or(|(_, bd)| d < bd) {
                     best = Some((cand.id, d));
@@ -240,7 +244,7 @@ impl NetworkGraph {
                 from,
                 to,
                 length_m,
-                is_open: is_open.map_or(true, |o| o[i]),
+                is_open: is_open.is_none_or(|o| o[i]),
             });
         }
 
@@ -358,7 +362,11 @@ impl NetworkGraph {
             if s < n_nodes {
                 best_dist[s] = 0.0;
                 best_hops[s] = 0;
-                heap.push(State { dist: 0.0, hops: 0, node: s });
+                heap.push(State {
+                    dist: 0.0,
+                    hops: 0,
+                    node: s,
+                });
             }
         }
 
@@ -387,7 +395,11 @@ impl NetworkGraph {
                 if nd < best_dist[next] {
                     best_dist[next] = nd;
                     best_hops[next] = nh;
-                    heap.push(State { dist: nd, hops: nh, node: next });
+                    heap.push(State {
+                        dist: nd,
+                        hops: nh,
+                        node: next,
+                    });
                 }
             }
         }
@@ -487,19 +499,25 @@ impl NetworkGraph {
         if from_node >= self.num_nodes || to_node >= self.num_nodes {
             return None;
         }
-        let mut g = DiGraph::<u32, (usize, f64)>::with_capacity(
-            self.num_nodes as usize,
-            self.edges.len(),
-        );
+        let mut g =
+            DiGraph::<u32, (usize, f64)>::with_capacity(self.num_nodes as usize, self.edges.len());
         let nodes: Vec<NodeIndex> = (0..self.num_nodes).map(|id| g.add_node(id)).collect();
 
         for (ei, e) in self.edges.iter().enumerate() {
             if !e.is_open {
                 continue;
             }
-            g.add_edge(nodes[e.from as usize], nodes[e.to as usize], (ei, e.length_m));
+            g.add_edge(
+                nodes[e.from as usize],
+                nodes[e.to as usize],
+                (ei, e.length_m),
+            );
             if !self.directed {
-                g.add_edge(nodes[e.to as usize], nodes[e.from as usize], (ei, e.length_m));
+                g.add_edge(
+                    nodes[e.to as usize],
+                    nodes[e.from as usize],
+                    (ei, e.length_m),
+                );
             }
         }
 
@@ -551,8 +569,7 @@ impl NetworkGraph {
             edge_open[slot] = u8::from(e.is_open);
         }
 
-        let total_size =
-            4 + 2 + 2 + 4 + 4 + (n_nodes + 1) * 4 + n_edges * (4 + 8 + 1);
+        let total_size = 4 + 2 + 2 + 4 + 4 + (n_nodes + 1) * 4 + n_edges * (4 + 8 + 1);
         let mut buf = Vec::with_capacity(total_size);
         buf.extend_from_slice(CSR_MAGIC);
         buf.extend_from_slice(&CSR_VERSION.to_le_bytes());
@@ -700,9 +717,15 @@ mod tests {
 
     #[test]
     fn spatial_snapping_clusters_endpoints() {
-        let l1 = encode_wkb(&Geometry::LineString(LineString::from(vec![(0.0, 0.0), (10.0, 0.0)])));
+        let l1 = encode_wkb(&Geometry::LineString(LineString::from(vec![
+            (0.0, 0.0),
+            (10.0, 0.0),
+        ])));
         // Starts 0.2m away from (10, 0) -> snaps to same node with tolerance 0.5m
-        let l2 = encode_wkb(&Geometry::LineString(LineString::from(vec![(10.2, 0.0), (20.0, 0.0)])));
+        let l2 = encode_wkb(&Geometry::LineString(LineString::from(vec![
+            (10.2, 0.0),
+            (20.0, 0.0),
+        ])));
 
         let net = NetworkGraph::from_wkb_snapped(
             &[Some(l1.as_slice()), Some(l2.as_slice())],

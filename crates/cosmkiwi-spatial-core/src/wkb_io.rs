@@ -139,7 +139,9 @@ impl<'a> Cursor<'a> {
                 for _ in 0..n {
                     match self.read_geometry()? {
                         Geometry::Point(p) => pts.push(p),
-                        other => return Err(format!("expected Point in MultiPoint, got {other:?}")),
+                        other => {
+                            return Err(format!("expected Point in MultiPoint, got {other:?}"))
+                        }
                     }
                 }
                 Ok(Geometry::MultiPoint(MultiPoint::new(pts)))
@@ -280,7 +282,10 @@ fn write_geom(buf: &mut Vec<u8>, geom: &Geometry<f64>) {
             write_geom(buf, &Geometry::Polygon(r.to_polygon()));
         }
         Geometry::Line(l) => {
-            write_geom(buf, &Geometry::LineString(LineString::new(vec![l.start, l.end])));
+            write_geom(
+                buf,
+                &Geometry::LineString(LineString::new(vec![l.start, l.end])),
+            );
         }
         Geometry::Triangle(t) => {
             write_geom(buf, &Geometry::Polygon(t.to_polygon()));

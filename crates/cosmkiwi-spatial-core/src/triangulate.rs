@@ -72,9 +72,11 @@ fn triangulate_geometry(geom: &Geometry<f64>) -> Result<(Vec<f64>, Vec<u32>), St
     }
 }
 
+type FeatureMesh = (Vec<f64>, Vec<u32>);
+
 /// Triangulates WKB polygons in parallel and merges them into flat buffers.
 pub fn triangulate_polygons_wkb(wkbs: &[Option<&[u8]>]) -> Result<TriangulationResult, String> {
-    let per_feature: Vec<Result<(Vec<f64>, Vec<u32>), String>> = par::map_slice(wkbs, |opt| {
+    let per_feature: Vec<Result<FeatureMesh, String>> = par::map_slice(wkbs, |opt| {
         let Some(bytes) = opt else {
             return Ok((Vec::new(), Vec::new()));
         };
@@ -118,7 +120,8 @@ mod tests {
 
         let w1 = encode_wkb(&Geometry::Polygon(sq));
         let w2 = encode_wkb(&Geometry::Polygon(holed));
-        let res = triangulate_polygons_wkb(&[Some(w1.as_slice()), None, Some(w2.as_slice())]).unwrap();
+        let res =
+            triangulate_polygons_wkb(&[Some(w1.as_slice()), None, Some(w2.as_slice())]).unwrap();
 
         // Square -> 2 triangles (6 indices), None -> 0, Square with 4-vertex hole -> 8 triangles (24 indices)
         assert_eq!(res.feature_offsets, vec![0, 6, 6, 30]);

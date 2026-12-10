@@ -279,7 +279,10 @@ pub fn clip_to_bounds(
             Geometry::Point(p) => rect.contains(&p).then_some(Geometry::Point(p)),
             Geometry::LineString(ls) => {
                 let mls = clip_mp.clip(&MultiLineString::new(vec![ls]), false);
-                if mls.0.is_empty() || geometry_length(&Geometry::MultiLineString(mls.clone()), CrsMode::Projected) == 0.0 {
+                if mls.0.is_empty()
+                    || geometry_length(&Geometry::MultiLineString(mls.clone()), CrsMode::Projected)
+                        == 0.0
+                {
                     None
                 } else {
                     Some(Geometry::MultiLineString(mls))
@@ -320,7 +323,7 @@ pub fn clip_to_bounds(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use geo::{LineString, polygon};
+    use geo::{polygon, LineString};
 
     #[test]
     fn allocates_crossing_line_with_remainder_and_fast_path() {
@@ -336,9 +339,15 @@ mod tests {
         .unwrap();
 
         // Line 0: wholly inside A (fast path)
-        let l0 = encode_wkb(&Geometry::LineString(LineString::from(vec![(2.0, 5.0), (8.0, 5.0)])));
+        let l0 = encode_wkb(&Geometry::LineString(LineString::from(vec![
+            (2.0, 5.0),
+            (8.0, 5.0),
+        ])));
         // Line 1: spans A (5m), B (10m), and outside (5m) -> total 20m
-        let l1 = encode_wkb(&Geometry::LineString(LineString::from(vec![(5.0, 5.0), (25.0, 5.0)])));
+        let l1 = encode_wkb(&Geometry::LineString(LineString::from(vec![
+            (5.0, 5.0),
+            (25.0, 5.0),
+        ])));
 
         let rows = allocate_lines_to_polygons(
             &idx,
@@ -361,8 +370,14 @@ mod tests {
         let l1_rows: Vec<&LineAllocationRow> = rows.iter().filter(|r| r.row_idx == 1).collect();
         let sum_share: f64 = l1_rows.iter().map(|r| r.share).sum();
         assert!((sum_share - 1.0).abs() < 1e-9);
-        assert!(l1_rows.iter().any(|r| r.poly_id.as_deref() == Some("A") && (r.share - 0.25).abs() < 1e-6));
-        assert!(l1_rows.iter().any(|r| r.poly_id.as_deref() == Some("B") && (r.share - 0.5).abs() < 1e-6));
-        assert!(l1_rows.iter().any(|r| r.poly_id.is_none() && (r.share - 0.25).abs() < 1e-6));
+        assert!(l1_rows
+            .iter()
+            .any(|r| r.poly_id.as_deref() == Some("A") && (r.share - 0.25).abs() < 1e-6));
+        assert!(l1_rows
+            .iter()
+            .any(|r| r.poly_id.as_deref() == Some("B") && (r.share - 0.5).abs() < 1e-6));
+        assert!(l1_rows
+            .iter()
+            .any(|r| r.poly_id.is_none() && (r.share - 0.25).abs() < 1e-6));
     }
 }

@@ -189,7 +189,10 @@ pub fn with_unix_date(df: &DataFrame, opts: &UnixDateOpts) -> Result<DataFrame, 
         DataType::UInt64 => {
             let ca = series.u64().map_err(|e| e.to_string())?;
             for opt in ca.iter() {
-                out.push(opt.and_then(|v| i64::try_from(v).ok()).and_then(|v| epoch_to_encoded(v, fmt)));
+                out.push(
+                    opt.and_then(|v| i64::try_from(v).ok())
+                        .and_then(|v| epoch_to_encoded(v, fmt)),
+                );
             }
         }
         DataType::UInt32 => {
@@ -248,7 +251,10 @@ mod tests {
     #[test]
     fn fnv1a_golden_vector() {
         // Standard FNV-1a 64-bit test vector: "" -> 0xcbf29ce484222325, "foobar" -> 0x85944171f73967e8
-        assert_eq!(fnv1a_64_update(FNV1A_64_OFFSET_BASIS, b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(
+            fnv1a_64_update(FNV1A_64_OFFSET_BASIS, b""),
+            0xcbf2_9ce4_8422_2325
+        );
         assert_eq!(
             fnv1a_64_update(FNV1A_64_OFFSET_BASIS, b"foobar"),
             0x8594_4171_f739_67e8
@@ -258,7 +264,10 @@ mod tests {
     #[test]
     fn civil_date_and_bitpack_golden_vectors() {
         // 1970-01-01 = epoch 0
-        assert_eq!(epoch_to_encoded(0, DateOutputFormat::YyyyMmDd), Some(19_700_101));
+        assert_eq!(
+            epoch_to_encoded(0, DateOutputFormat::YyyyMmDd),
+            Some(19_700_101)
+        );
         assert_eq!(
             epoch_to_encoded(0, DateOutputFormat::YearMonth),
             Some((1970u32 << 4) | 1)

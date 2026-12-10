@@ -192,9 +192,7 @@ pub fn sink_parquet(lf: LazyFrame, path: &str, opts: &WriteParquetOpts) -> Resul
 
 pub fn collect_lazy(lf: LazyFrame, streaming: bool) -> Result<DataFrame, String> {
     if streaming {
-        lf.with_streaming(true)
-            .collect()
-            .map_err(|e| e.to_string())
+        lf.with_streaming(true).collect().map_err(|e| e.to_string())
     } else {
         lf.collect().map_err(|e| e.to_string())
     }
@@ -216,7 +214,9 @@ pub fn concat_dfs(dfs: Vec<DataFrame>, diagonal: bool) -> Result<DataFrame, Stri
         return Err("concat requires at least one DataFrame".to_string());
     }
     let lfs: Vec<LazyFrame> = dfs.into_iter().map(IntoLazy::lazy).collect();
-    concat_lazy(lfs, diagonal)?.collect().map_err(|e| e.to_string())
+    concat_lazy(lfs, diagonal)?
+        .collect()
+        .map_err(|e| e.to_string())
 }
 
 pub fn sql_execute(
@@ -305,10 +305,14 @@ fn any_value_to_json(val: &AnyValue<'_>) -> serde_json::Value {
         AnyValue::String(s) => serde_json::Value::String((*s).to_string()),
         AnyValue::StringOwned(s) => serde_json::Value::String(s.to_string()),
         AnyValue::Binary(b) => serde_json::Value::Array(
-            b.iter().map(|byte| serde_json::Value::from(*byte)).collect(),
+            b.iter()
+                .map(|byte| serde_json::Value::from(*byte))
+                .collect(),
         ),
         AnyValue::BinaryOwned(b) => serde_json::Value::Array(
-            b.iter().map(|byte| serde_json::Value::from(*byte)).collect(),
+            b.iter()
+                .map(|byte| serde_json::Value::from(*byte))
+                .collect(),
         ),
         AnyValue::List(s) => {
             let mut items = Vec::with_capacity(s.len());

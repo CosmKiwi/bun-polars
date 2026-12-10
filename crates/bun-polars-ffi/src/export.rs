@@ -106,16 +106,66 @@ pub fn export_typed_array(
     let series = col.as_materialized_series().rechunk();
 
     match series.dtype() {
-        DataType::UInt8 => export_numeric_ca!(series.u8().map_err(|e| e.to_string())?, "u8", u8, opts.fill_null),
-        DataType::UInt16 => export_numeric_ca!(series.u16().map_err(|e| e.to_string())?, "u16", u16, opts.fill_null),
-        DataType::UInt32 => export_numeric_ca!(series.u32().map_err(|e| e.to_string())?, "u32", u32, opts.fill_null),
-        DataType::UInt64 => export_numeric_ca!(series.u64().map_err(|e| e.to_string())?, "u64", u64, opts.fill_null),
-        DataType::Int8 => export_numeric_ca!(series.i8().map_err(|e| e.to_string())?, "i8", i8, opts.fill_null),
-        DataType::Int16 => export_numeric_ca!(series.i16().map_err(|e| e.to_string())?, "i16", i16, opts.fill_null),
-        DataType::Int32 => export_numeric_ca!(series.i32().map_err(|e| e.to_string())?, "i32", i32, opts.fill_null),
-        DataType::Int64 => export_numeric_ca!(series.i64().map_err(|e| e.to_string())?, "i64", i64, opts.fill_null),
-        DataType::Float32 => export_numeric_ca!(series.f32().map_err(|e| e.to_string())?, "f32", f32, opts.fill_null),
-        DataType::Float64 => export_numeric_ca!(series.f64().map_err(|e| e.to_string())?, "f64", f64, opts.fill_null),
+        DataType::UInt8 => export_numeric_ca!(
+            series.u8().map_err(|e| e.to_string())?,
+            "u8",
+            u8,
+            opts.fill_null
+        ),
+        DataType::UInt16 => export_numeric_ca!(
+            series.u16().map_err(|e| e.to_string())?,
+            "u16",
+            u16,
+            opts.fill_null
+        ),
+        DataType::UInt32 => export_numeric_ca!(
+            series.u32().map_err(|e| e.to_string())?,
+            "u32",
+            u32,
+            opts.fill_null
+        ),
+        DataType::UInt64 => export_numeric_ca!(
+            series.u64().map_err(|e| e.to_string())?,
+            "u64",
+            u64,
+            opts.fill_null
+        ),
+        DataType::Int8 => export_numeric_ca!(
+            series.i8().map_err(|e| e.to_string())?,
+            "i8",
+            i8,
+            opts.fill_null
+        ),
+        DataType::Int16 => export_numeric_ca!(
+            series.i16().map_err(|e| e.to_string())?,
+            "i16",
+            i16,
+            opts.fill_null
+        ),
+        DataType::Int32 => export_numeric_ca!(
+            series.i32().map_err(|e| e.to_string())?,
+            "i32",
+            i32,
+            opts.fill_null
+        ),
+        DataType::Int64 => export_numeric_ca!(
+            series.i64().map_err(|e| e.to_string())?,
+            "i64",
+            i64,
+            opts.fill_null
+        ),
+        DataType::Float32 => export_numeric_ca!(
+            series.f32().map_err(|e| e.to_string())?,
+            "f32",
+            f32,
+            opts.fill_null
+        ),
+        DataType::Float64 => export_numeric_ca!(
+            series.f64().map_err(|e| e.to_string())?,
+            "f64",
+            f64,
+            opts.fill_null
+        ),
         DataType::Boolean => {
             let ca = series.bool().map_err(|e| e.to_string())?;
             let len = ca.len();
@@ -381,7 +431,9 @@ pub fn series_from_binary_buffers(
             let start = offsets[i] as usize;
             let end = offsets[i + 1] as usize;
             if end < start || end > data.len() {
-                return Err(format!("invalid UTF-8 slice offsets [{start}..{end}] for '{name}'"));
+                return Err(format!(
+                    "invalid UTF-8 slice offsets [{start}..{end}] for '{name}'"
+                ));
             }
             let s = std::str::from_utf8(&data[start..end])
                 .map_err(|e| format!("invalid UTF-8 in column '{name}' at row {i}: {e}"))?;
@@ -398,7 +450,9 @@ pub fn series_from_binary_buffers(
             let start = offsets[i] as usize;
             let end = offsets[i + 1] as usize;
             if end < start || end > data.len() {
-                return Err(format!("invalid binary slice offsets [{start}..{end}] for '{name}'"));
+                return Err(format!(
+                    "invalid binary slice offsets [{start}..{end}] for '{name}'"
+                ));
             }
             out.push(Some(&data[start..end]));
         }

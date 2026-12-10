@@ -16,7 +16,7 @@ use cosmkiwi_spatial_core::triangulate::{triangulate_polygons_wkb, Triangulation
 use polars::prelude::*;
 use serde::{Deserialize, Serialize};
 
-fn extract_wkb_slices<'a>(series: &'a Series) -> Result<Vec<Option<&'a [u8]>>, String> {
+fn extract_wkb_slices(series: &Series) -> Result<Vec<Option<&[u8]>>, String> {
     let ca = series
         .binary()
         .map_err(|e| format!("expected Binary WKB column '{}': {e}", series.name()))?;
@@ -338,7 +338,13 @@ pub fn network_from_edges_df(
         .map(|c| extract_bool_vec(df, c))
         .transpose()?;
 
-    NetworkGraph::from_edges(&from, &to, &lengths, open.as_deref(), req.directed.unwrap_or(true))
+    NetworkGraph::from_edges(
+        &from,
+        &to,
+        &lengths,
+        open.as_deref(),
+        req.directed.unwrap_or(true),
+    )
 }
 
 #[derive(Debug, Deserialize)]
@@ -407,7 +413,10 @@ pub struct NetworkTraceRequest {
     pub max_hops: Option<u32>,
 }
 
-pub fn network_trace_df(net: &NetworkGraph, req: &NetworkTraceRequest) -> Result<DataFrame, String> {
+pub fn network_trace_df(
+    net: &NetworkGraph,
+    req: &NetworkTraceRequest,
+) -> Result<DataFrame, String> {
     let opts = TraceOpts {
         seeds: req.seeds.clone(),
         direction: match &req.direction {

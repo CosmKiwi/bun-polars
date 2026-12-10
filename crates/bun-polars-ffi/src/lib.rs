@@ -87,7 +87,9 @@ pub extern "C" fn bp_smoke_test() -> i32 {
             return Err(format!("expected empty DataFrame height 0, got {h}"));
         }
         if !cosmkiwi_spatial_core::is_parallel_enabled() {
-            return Err("expected cosmkiwi-spatial-core parallel feature to be enabled".to_string());
+            return Err(
+                "expected cosmkiwi-spatial-core parallel feature to be enabled".to_string(),
+            );
         }
         Ok(())
     })
@@ -106,7 +108,7 @@ pub unsafe extern "C" fn bp_scan_parquet(path_ptr: *const u8, path_len: usize) -
     abi::ffi_try_handle(|| {
         let path = abi::read_str(path_ptr, path_len)?;
         let lf = polars_compat::scan_parquet(path)?;
-        Ok(registry::insert(HandleEntry::LazyFrame(lf)))
+        Ok(registry::insert(HandleEntry::LazyFrame(Box::new(lf))))
     })
 }
 
@@ -144,7 +146,7 @@ pub unsafe extern "C" fn bp_scan_csv(
         let path = abi::read_str(path_ptr, path_len)?;
         let opts: CsvOpts = abi::read_optional_json(opts_ptr, opts_len)?;
         let lf = polars_compat::scan_csv(path, &opts)?;
-        Ok(registry::insert(HandleEntry::LazyFrame(lf)))
+        Ok(registry::insert(HandleEntry::LazyFrame(Box::new(lf))))
     })
 }
 
@@ -282,7 +284,9 @@ pub unsafe extern "C" fn bp_df_append_typed_col(
         };
         let series = export::series_from_typed_bytes(name, dtype_tag, raw, elem_len, validity)?;
         registry::with_df_mut(df_handle, |df| {
-            df.with_column(series.into()).map(|_| ()).map_err(|e| e.to_string())
+            df.with_column(series.into())
+                .map(|_| ())
+                .map_err(|e| e.to_string())
         })
     })
 }
@@ -319,7 +323,9 @@ pub unsafe extern "C" fn bp_df_append_binary_col(
         let series =
             export::series_from_binary_buffers(name, is_utf8 != 0, offsets, data, validity)?;
         registry::with_df_mut(df_handle, |df| {
-            df.with_column(series.into()).map(|_| ()).map_err(|e| e.to_string())
+            df.with_column(series.into())
+                .map(|_| ())
+                .map_err(|e| e.to_string())
         })
     })
 }
@@ -343,7 +349,9 @@ pub extern "C" fn bp_lf_collect(lf_handle: u64, streaming: u8) -> u64 {
 pub extern "C" fn bp_df_lazy(df_handle: u64) -> u64 {
     abi::ffi_try_handle(|| {
         let df = registry::clone_df(df_handle)?;
-        Ok(registry::insert(HandleEntry::LazyFrame(df.lazy())))
+        Ok(registry::insert(HandleEntry::LazyFrame(Box::new(
+            df.lazy(),
+        ))))
     })
 }
 
@@ -391,7 +399,7 @@ pub unsafe extern "C" fn bp_lf_concat(
             lfs.push(registry::clone_as_lazy(h)?);
         }
         let lf = polars_compat::concat_lazy(lfs, how_tag == 1)?;
-        Ok(registry::insert(HandleEntry::LazyFrame(lf)))
+        Ok(registry::insert(HandleEntry::LazyFrame(Box::new(lf))))
     })
 }
 
@@ -450,8 +458,9 @@ pub unsafe extern "C" fn bp_df_rows_json(
     out_len: *mut usize,
 ) -> i32 {
     abi::ffi_try(|| {
-        let json =
-            registry::with_df(df_handle, |df| polars_compat::rows_to_json(df, offset, len as usize))?;
+        let json = registry::with_df(df_handle, |df| {
+            polars_compat::rows_to_json(df, offset, len as usize)
+        })?;
         abi::write_owned_bytes(json.into_bytes(), out_ptr, out_len)
     })
 }
@@ -487,15 +496,19 @@ pub unsafe extern "C" fn bp_sql_execute(
         let self_lf = registry::clone_as_lazy(self_handle)?;
         let mut named = Vec::with_capacity(table_refs.len());
         for t in table_refs {
-            let h: u64 = t
-                .handle
-                .parse()
-                .map_err(|_| format!("invalid handle string '{}' for table '{}'", t.handle, t.name))?;
+            let h: u64 = t.handle.parse().map_err(|_| {
+                format!(
+                    "invalid handle string '{}' for table '{}'",
+                    t.handle, t.name
+                )
+            })?;
             named.push((t.name, registry::clone_as_lazy(h)?));
         }
 
         let result_lf = polars_compat::sql_execute(self_lf, named, query)?;
-        Ok(registry::insert(HandleEntry::LazyFrame(result_lf)))
+        Ok(registry::insert(HandleEntry::LazyFrame(Box::new(
+            result_lf,
+        ))))
     })
 }
 
@@ -562,13 +575,18 @@ pub unsafe extern "C" fn bp_df_col_to_typed_array(
     abi::ffi_try(|| {
         let col_name = abi::read_str(name_ptr, name_len)?;
         let opts: export::ToTypedArrayOpts = abi::read_optional_json(opts_ptr, opts_len)?;
-        let exported =
-            registry::with_df(df_handle, |df| export::export_typed_array(df, col_name, &opts))?;
+        let exported = registry::with_df(df_handle, |df| {
+            export::export_typed_array(df, col_name, &opts)
+        })?;
 
         let meta_json = serde_json::to_vec(&exported.meta).map_err(|e| e.to_string())?;
         abi::write_owned_bytes(meta_json, out_meta_ptr, out_meta_len)?;
         abi::write_owned_bytes(exported.data, out_data_ptr, out_data_len)?;
-        abi::write_owned_bytes(exported.validity.unwrap_or_default(), out_val_ptr, out_val_len)?;
+        abi::write_owned_bytes(
+            exported.validity.unwrap_or_default(),
+            out_val_ptr,
+            out_val_len,
+        )?;
         Ok(())
     })
 }
@@ -600,7 +618,11 @@ pub unsafe extern "C" fn bp_df_col_to_binary_buffers(
         abi::write_owned_bytes(meta_json, out_meta_ptr, out_meta_len)?;
         abi::write_owned_bytes(exported.offsets, out_offsets_ptr, out_offsets_len)?;
         abi::write_owned_bytes(exported.data, out_data_ptr, out_data_len)?;
-        abi::write_owned_bytes(exported.validity.unwrap_or_default(), out_val_ptr, out_val_len)?;
+        abi::write_owned_bytes(
+            exported.validity.unwrap_or_default(),
+            out_val_ptr,
+            out_val_len,
+        )?;
         Ok(())
     })
 }
@@ -751,7 +773,12 @@ pub unsafe extern "C" fn bp_df_clip_to_bounds(
         let geom_col = abi::read_str(geom_col_ptr, geom_col_len)?;
         let target_col = abi::read_str(target_col_ptr, target_col_len)?;
         let out_df = registry::with_df(df_handle, |df| {
-            spatial_bridge::df_clip_to_bounds(df, geom_col, target_col, [min_x, min_y, max_x, max_y])
+            spatial_bridge::df_clip_to_bounds(
+                df,
+                geom_col,
+                target_col,
+                [min_x, min_y, max_x, max_y],
+            )
         })?;
         Ok(registry::insert(HandleEntry::DataFrame(out_df)))
     })
@@ -780,11 +807,7 @@ pub unsafe extern "C" fn bp_df_triangulate_polygons(
             spatial_bridge::df_triangulate_polygons(df, geom_col)
         })?;
 
-        let verts_bytes: Vec<u8> = res
-            .vertices
-            .iter()
-            .flat_map(|v| v.to_ne_bytes())
-            .collect();
+        let verts_bytes: Vec<u8> = res.vertices.iter().flat_map(|v| v.to_ne_bytes()).collect();
         let idx_bytes: Vec<u8> = res.indices.iter().flat_map(|v| v.to_ne_bytes()).collect();
         let off_bytes: Vec<u8> = res
             .feature_offsets
@@ -858,8 +881,9 @@ pub unsafe extern "C" fn bp_network_trace(
 ) -> u64 {
     abi::ffi_try_handle(|| {
         let req: spatial_bridge::NetworkTraceRequest = abi::read_json(opts_ptr, opts_len)?;
-        let out_df =
-            registry::with_network(net_handle, |net| spatial_bridge::network_trace_df(net, &req))?;
+        let out_df = registry::with_network(net_handle, |net| {
+            spatial_bridge::network_trace_df(net, &req)
+        })?;
         Ok(registry::insert(HandleEntry::DataFrame(out_df)))
     })
 }
@@ -954,7 +978,10 @@ mod tests {
             assert_eq!(bp_version(&mut ptr, &mut len), 0);
             assert!(!ptr.is_null());
             let slice = std::slice::from_raw_parts(ptr, len);
-            assert_eq!(std::str::from_utf8(slice).unwrap(), env!("CARGO_PKG_VERSION"));
+            assert_eq!(
+                std::str::from_utf8(slice).unwrap(),
+                env!("CARGO_PKG_VERSION")
+            );
             bp_free_bytes(ptr, len);
         }
     }

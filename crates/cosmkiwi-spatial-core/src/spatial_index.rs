@@ -1,8 +1,6 @@
 //! R-Tree spatial index (`rstar`) + `geo::PreparedGeometry` point-in-polygon matching.
 
-use geo::{
-    BoundingRect, Centroid, Contains, Geometry, LineString, MultiPolygon, Point, Polygon,
-};
+use geo::{BoundingRect, Centroid, Contains, Geometry, LineString, MultiPolygon, Point, Polygon};
 use rstar::{RTree, RTreeObject, AABB};
 
 use crate::par;
@@ -136,10 +134,8 @@ impl SpatialIndex {
             let Some(rect) = mp.bounding_rect() else {
                 continue;
             };
-            let envelope = AABB::from_corners(
-                [rect.min().x, rect.min().y],
-                [rect.max().x, rect.max().y],
-            );
+            let envelope =
+                AABB::from_corners([rect.min().x, rect.min().y], [rect.max().x, rect.max().y]);
             let idx = polygons.len();
             polygons.push(IndexedPolygon { id, poly: mp });
             leaves.push(IndexLeaf { idx, envelope });
@@ -186,7 +182,11 @@ impl SpatialIndex {
         validity: Option<&[u8]>,
     ) -> Result<Vec<Option<String>>, String> {
         if xs.len() != ys.len() {
-            return Err(format!("x length ({}) != y length ({})", xs.len(), ys.len()));
+            return Err(format!(
+                "x length ({}) != y length ({})",
+                xs.len(),
+                ys.len()
+            ));
         }
         let indices: Vec<usize> = (0..xs.len()).collect();
         Ok(par::map_slice(&indices, |&i| {
@@ -237,7 +237,8 @@ mod tests {
             ]
         );
         let wkb = encode_wkb(&Geometry::Polygon(poly));
-        let index = SpatialIndex::from_wkb(vec!["P1".to_string()], &[Some(wkb.as_slice())]).unwrap();
+        let index =
+            SpatialIndex::from_wkb(vec!["P1".to_string()], &[Some(wkb.as_slice())]).unwrap();
 
         let matched = index
             .query_points(&[1.0, 5.0, 20.0], &[1.0, 5.0, 20.0], None)

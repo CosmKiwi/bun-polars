@@ -87,7 +87,12 @@ impl WasmSpatialIndex {
     #[wasm_bindgen(js_name = lookupPoint)]
     pub fn lookup_point(&self, x: f64, y: f64) -> Option<String> {
         self.inner
-            .lookup_point(cosmkiwi_spatial_core::wkb_io::parse_wkb(&point_wkb(x, y)).ok()?.try_into().ok()?)
+            .lookup_point(
+                cosmkiwi_spatial_core::wkb_io::parse_wkb(&point_wkb(x, y))
+                    .ok()?
+                    .try_into()
+                    .ok()?,
+            )
             .map(str::to_string)
     }
 
