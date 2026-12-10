@@ -14,7 +14,7 @@ repository = "https://github.com/CosmKiwi/bun-polars"
 
 [workspace.dependencies]
 # Managed by scripts/check-polars-update.ts and .github/workflows/polars-update.yml
-polars = { version = "0.55", default-features = false, features = [
+polars = { version = "0.55.2", default-features = false, features = [
     "lazy",
     "sql",
     "parquet",
