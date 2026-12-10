@@ -1,0 +1,207 @@
+name: Release & Publish
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 0.1.0)"
+        required: true
+        type: string
+      dry_run:
+        description: "Run npm publish --dry-run instead of publishing"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  resolve-version:
+    name: Resolve release version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      dry_run: ${{ steps.ver.outputs.dry_run }}
+    steps:
+      - id: ver
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VER="${{ inputs.version }}"
+            DRY="${{ inputs.dry_run }}"
+          else
+            VER="${GITHUB_REF_NAME#v}"
+            DRY="false"
+          fi
+          echo "version=${VER#v}" >> "$GITHUB_OUTPUT"
+          echo "dry_run=${DRY}" >> "$GITHUB_OUTPUT"
+
+  build-native:
+    name: Build native (${{ matrix.os }}-${{ matrix.cpu }})
+    needs: resolve-version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            os: linux
+            cpu: x64
+            lib: libbun_polars_ffi.so
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            os: linux
+            cpu: arm64
+            lib: libbun_polars_ffi.so
+          - runner: macos-14
+            target: aarch64-apple-darwin
+            os: darwin
+            cpu: arm64
+            lib: libbun_polars_ffi.dylib
+          - runner: macos-14
+            target: x86_64-apple-darwin
+            os: darwin
+            cpu: x64
+            lib: libbun_polars_ffi.dylib
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            os: win32
+            cpu: x64
+            lib: bun_polars_ffi.dll
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Build bun-polars-ffi (${{ matrix.target }})
+        run: cargo build --release -p bun-polars-ffi --target ${{ matrix.target }}
+
+      - name: Package @cosmkiwi/bun-polars-${{ matrix.os }}-${{ matrix.cpu }}
+        run: >
+          bun scripts/pack-platform-pkg.ts
+          --mode native
+          --version ${{ needs.resolve-version.outputs.version }}
+          --os ${{ matrix.os }}
+          --cpu ${{ matrix.cpu }}
+          --lib target/${{ matrix.target }}/release/${{ matrix.lib }}
+          --out dist-native/bun-polars-${{ matrix.os }}-${{ matrix.cpu }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-${{ matrix.os }}-${{ matrix.cpu }}
+          path: dist-native/bun-polars-${{ matrix.os }}-${{ matrix.cpu }}
+
+  build-wasm:
+    name: Build @cosmkiwi/edge-spatial-wasm
+    needs: resolve-version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-wasm32
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install wasm-bindgen-cli matching Cargo.lock
+        shell: bash
+        run: |
+          WB_VER=$(awk '/name = "wasm-bindgen"/{f=1} f && /version =/{gsub(/"/,"",$3); print $3; exit}' Cargo.lock)
+          echo "Installing wasm-bindgen-cli@${WB_VER}"
+          cargo install --locked wasm-bindgen-cli --version "$WB_VER"
+
+      - name: Build edge-spatial-wasm (wasm32-unknown-unknown)
+        run: cargo build --release -p edge-spatial-wasm --target wasm32-unknown-unknown
+
+      - name: Generate clean ESM bindings (bundler + web)
+        shell: bash
+        run: |
+          WASM="target/wasm32-unknown-unknown/release/edge_spatial_wasm.wasm"
+          mkdir -p dist-wasm/bundler dist-wasm/web
+          wasm-bindgen "$WASM" --target bundler --out-dir dist-wasm/bundler
+          wasm-bindgen "$WASM" --target web --out-dir dist-wasm/web
+          bun scripts/pack-platform-pkg.ts \
+            --mode wasm \
+            --version ${{ needs.resolve-version.outputs.version }} \
+            --out dist-wasm
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-edge-spatial-wasm
+          path: dist-wasm
+
+  publish:
+    name: Publish packages to npm
+    needs: [resolve-version, build-native, build-wasm]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Download built package artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+
+      - name: Publish platform binaries & edge-spatial-wasm first
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        shell: bash
+        run: |
+          PUBLISH_FLAGS="--access public"
+          if [ "${{ needs.resolve-version.outputs.dry_run }}" = "true" ]; then
+            PUBLISH_FLAGS="$PUBLISH_FLAGS --dry-run"
+          else
+            PUBLISH_FLAGS="$PUBLISH_FLAGS --provenance"
+          fi
+
+          for dir in release-artifacts/*; do
+            echo "Publishing $dir ..."
+            (cd "$dir" && npm publish $PUBLISH_FLAGS)
+          done
+
+      - name: Sync & publish main @cosmkiwi/bun-polars package last
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        shell: bash
+        run: |
+          bun scripts/pack-platform-pkg.ts \
+            --mode sync-main \
+            --version ${{ needs.resolve-version.outputs.version }}
+
+          PUBLISH_FLAGS="--access public"
+          if [ "${{ needs.resolve-version.outputs.dry_run }}" = "true" ]; then
+            PUBLISH_FLAGS="$PUBLISH_FLAGS --dry-run"
+          else
+            PUBLISH_FLAGS="$PUBLISH_FLAGS --provenance"
+          fi
+
+          (cd packages/bun-polars && npm publish $PUBLISH_FLAGS)

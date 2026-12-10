@@ -9,11 +9,23 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "files": [
+    "src/**/*.ts",
+    "README.md",
+    "LICENSE"
+  ],
   "repository": {
     "type": "git",
     "url": "https://github.com/CosmKiwi/bun-polars.git"
   },
   "engines": {
     "bun": ">=1.2.0"
+  },
+  "optionalDependencies": {
+    "@cosmkiwi/bun-polars-linux-x64": "0.1.0",
+    "@cosmkiwi/bun-polars-linux-arm64": "0.1.0",
+    "@cosmkiwi/bun-polars-darwin-arm64": "0.1.0",
+    "@cosmkiwi/bun-polars-darwin-x64": "0.1.0",
+    "@cosmkiwi/bun-polars-win32-x64": "0.1.0"
   }
 }

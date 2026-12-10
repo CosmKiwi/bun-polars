@@ -577,6 +577,8 @@ name = "edge-spatial-wasm"
 version = "0.1.0"
 dependencies = [
  "cosmkiwi-spatial-core",
+ "serde",
+ "serde_json",
  "wasm-bindgen",
 ]
 

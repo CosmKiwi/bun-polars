@@ -1,15 +1,306 @@
-//! `wasm-bindgen` entrypoints for Cloudflare Edge Workers and browser runtimes.
+//! `wasm-bindgen` entrypoints for Cloudflare Edge Workers (R2 range reads) and browser runtimes.
+//!
+//! Compiles `cosmkiwi-spatial-core` single-threaded (`parallel` feature disabled) with zero
+//! `SharedArrayBuffer` dependencies and clean ESM + `.d.ts` bindings via `wasm-bindgen --target bundler|web`.
 
+use cosmkiwi_spatial_core::clipping::clip_to_bounds;
+use cosmkiwi_spatial_core::length::{batch_geometry_length_wkb, CrsMode};
+use cosmkiwi_spatial_core::network::{NetworkGraph, TraceDirection, TraceOpts};
+use cosmkiwi_spatial_core::spatial_index::SpatialIndex as CoreSpatialIndex;
+use cosmkiwi_spatial_core::triangulate::triangulate_polygons_wkb;
+use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
 /// Returns the `cosmkiwi-spatial-core` version compiled into this WASM module.
-#[wasm_bindgen]
+#[wasm_bindgen(js_name = spatialCoreVersion)]
 pub fn spatial_core_version() -> String {
     cosmkiwi_spatial_core::core_version().to_string()
 }
 
 /// Confirms single-threaded WASM compilation (`parallel` feature disabled).
-#[wasm_bindgen]
+#[wasm_bindgen(js_name = isParallelEnabled)]
 pub fn is_parallel_enabled() -> bool {
     cosmkiwi_spatial_core::is_parallel_enabled()
+}
+
+fn to_js_err(msg: String) -> JsValue {
+    JsValue::from_str(&msg)
+}
+
+// ---------------------------------------------------------------------------
+// SpatialIndex (Point-in-Polygon over R2/Browser polygon layers)
+// ---------------------------------------------------------------------------
+
+#[wasm_bindgen(js_name = SpatialIndex)]
+pub struct WasmSpatialIndex {
+    inner: CoreSpatialIndex,
+}
+
+#[wasm_bindgen(js_class = SpatialIndex)]
+impl WasmSpatialIndex {
+    /// Builds a `SpatialIndex` from polygon IDs and packed WKB buffers (`offsets` has length `ids.len() + 1`).
+    #[wasm_bindgen(js_name = fromWkb)]
+    pub fn from_wkb(
+        ids: Vec<String>,
+        wkb_data: &[u8],
+        offsets: &[u32],
+    ) -> Result<WasmSpatialIndex, JsValue> {
+        if offsets.len() != ids.len() + 1 {
+            return Err(to_js_err(format!(
+                "offsets length ({}) must equal ids.len() + 1 ({})",
+                offsets.len(),
+                ids.len() + 1
+            )));
+        }
+
+        let mut slices: Vec<Option<&[u8]>> = Vec::with_capacity(ids.len());
+        for i in 0..ids.len() {
+            let start = offsets[i] as usize;
+            let end = offsets[i + 1] as usize;
+            if end < start || end > wkb_data.len() {
+                return Err(to_js_err(format!(
+                    "invalid WKB slice offsets [{start}..{end}] at feature {i}"
+                )));
+            }
+            if start == end {
+                slices.push(None);
+            } else {
+                slices.push(Some(&wkb_data[start..end]));
+            }
+        }
+
+        let inner = CoreSpatialIndex::from_wkb(ids, &slices).map_err(to_js_err)?;
+        Ok(WasmSpatialIndex { inner })
+    }
+
+    /// Number of indexed polygons.
+    pub fn len(&self) -> usize {
+        self.inner.len()
+    }
+
+    #[wasm_bindgen(js_name = isEmpty)]
+    pub fn is_empty(&self) -> bool {
+        self.inner.is_empty()
+    }
+
+    /// Single point-in-polygon lookup returning the matched polygon ID or `undefined`.
+    #[wasm_bindgen(js_name = lookupPoint)]
+    pub fn lookup_point(&self, x: f64, y: f64) -> Option<String> {
+        self.inner
+            .lookup_point(cosmkiwi_spatial_core::wkb_io::parse_wkb(&point_wkb(x, y)).ok()?.try_into().ok()?)
+            .map(str::to_string)
+    }
+
+    /// Batch point-in-polygon lookup over flat `Float64Array` coordinate slices.
+    /// Returns a JSON array of `(string | null)[]`.
+    #[wasm_bindgen(js_name = queryPointsJson)]
+    pub fn query_points_json(&self, xs: &[f64], ys: &[f64]) -> Result<String, JsValue> {
+        let matched = self.inner.query_points(xs, ys, None).map_err(to_js_err)?;
+        serde_json::to_string(&matched).map_err(|e| to_js_err(e.to_string()))
+    }
+}
+
+fn point_wkb(x: f64, y: f64) -> [u8; 21] {
+    let mut buf = [0u8; 21];
+    buf[0] = 1;
+    buf[1..5].copy_from_slice(&1u32.to_le_bytes());
+    buf[5..13].copy_from_slice(&x.to_le_bytes());
+    buf[13..21].copy_from_slice(&y.to_le_bytes());
+    buf
+}
+
+// ---------------------------------------------------------------------------
+// NetworkGraph (CSR .graph.bin R2 range-backed outage tracing)
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WasmTraceJson {
+    is_reachable: Vec<bool>,
+    hop_count: Vec<i32>,
+    network_distance_m: Vec<Option<f64>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WasmComponentsJson {
+    component_id: Vec<u32>,
+    component_size: Vec<u32>,
+    is_isolated: Vec<bool>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WasmShortestPathJson {
+    found: bool,
+    node_ids: Vec<u32>,
+    edge_indices: Vec<u32>,
+    total_cost: Option<f64>,
+}
+
+#[wasm_bindgen(js_name = NetworkGraph)]
+pub struct WasmNetworkGraph {
+    inner: NetworkGraph,
+}
+
+#[wasm_bindgen(js_class = NetworkGraph)]
+impl WasmNetworkGraph {
+    /// Deserializes a compact binary CSR `.graph.bin` buffer (e.g. fetched from Cloudflare R2).
+    #[wasm_bindgen(js_name = fromBytes)]
+    pub fn from_bytes(csr_bytes: &[u8]) -> Result<WasmNetworkGraph, JsValue> {
+        let inner = NetworkGraph::from_csr_bytes(csr_bytes).map_err(to_js_err)?;
+        Ok(WasmNetworkGraph { inner })
+    }
+
+    #[wasm_bindgen(js_name = numNodes)]
+    pub fn num_nodes(&self) -> u32 {
+        self.inner.num_nodes
+    }
+
+    #[wasm_bindgen(js_name = numEdges)]
+    pub fn num_edges(&self) -> usize {
+        self.inner.edges.len()
+    }
+
+    /// Runs live upstream/downstream/both outage tracing from `seeds` and returns JSON metrics.
+    #[wasm_bindgen(js_name = traceJson)]
+    pub fn trace_json(
+        &self,
+        seeds: &[u32],
+        direction: &str,
+        max_distance_meters: Option<f64>,
+        max_hops: Option<u32>,
+    ) -> Result<String, JsValue> {
+        let dir = TraceDirection::parse(direction).map_err(to_js_err)?;
+        let tr = self.inner.trace(&TraceOpts {
+            seeds: seeds.to_vec(),
+            direction: dir,
+            max_distance_m: max_distance_meters,
+            max_hops,
+        });
+        let payload = WasmTraceJson {
+            is_reachable: tr.is_reachable,
+            hop_count: tr.hop_count,
+            network_distance_m: tr
+                .network_distance_m
+                .into_iter()
+                .map(|d| d.is_finite().then_some(d))
+                .collect(),
+        };
+        serde_json::to_string(&payload).map_err(|e| to_js_err(e.to_string()))
+    }
+
+    /// Computes connected components and returns JSON `{ componentId, componentSize, isIsolated }`.
+    #[wasm_bindgen(js_name = connectedComponentsJson)]
+    pub fn connected_components_json(&self) -> Result<String, JsValue> {
+        let c = self.inner.connected_components();
+        let payload = WasmComponentsJson {
+            component_id: c.component_id,
+            component_size: c.component_size,
+            is_isolated: c.is_isolated,
+        };
+        serde_json::to_string(&payload).map_err(|e| to_js_err(e.to_string()))
+    }
+
+    /// Computes least-cost shortest path via A* and returns JSON `{ found, nodeIds, edgeIndices, totalCost }`.
+    #[wasm_bindgen(js_name = shortestPathJson)]
+    pub fn shortest_path_json(&self, from_node: u32, to_node: u32) -> Result<String, JsValue> {
+        let payload = match self.inner.shortest_path(from_node, to_node) {
+            Some(sp) => WasmShortestPathJson {
+                found: true,
+                node_ids: sp.node_ids,
+                edge_indices: sp.edge_indices,
+                total_cost: Some(sp.total_cost),
+            },
+            None => WasmShortestPathJson {
+                found: false,
+                node_ids: Vec::new(),
+                edge_indices: Vec::new(),
+                total_cost: None,
+            },
+        };
+        serde_json::to_string(&payload).map_err(|e| to_js_err(e.to_string()))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Standalone Tile Clipping, Length & Triangulation Helpers
+// ---------------------------------------------------------------------------
+
+/// Clips a single WKB geometry against `[minX, minY, maxX, maxY]`, returning clipped WKB or `undefined`.
+#[wasm_bindgen(js_name = clipWkbToBounds)]
+pub fn clip_wkb_to_bounds(
+    wkb: &[u8],
+    min_x: f64,
+    min_y: f64,
+    max_x: f64,
+    max_y: f64,
+) -> Result<Option<Vec<u8>>, JsValue> {
+    let mut res = clip_to_bounds(&[Some(wkb)], [min_x, min_y, max_x, max_y]).map_err(to_js_err)?;
+    Ok(res.pop().flatten())
+}
+
+/// Computes the length of a WKB `LineString`/`MultiLineString` in meters (`"geographic"` or `"projected"`).
+#[wasm_bindgen(js_name = geometryLengthWkb)]
+pub fn geometry_length_wkb(wkb: &[u8], crs_mode: &str) -> Result<f64, JsValue> {
+    let crs = CrsMode::parse(crs_mode).map_err(to_js_err)?;
+    let res = batch_geometry_length_wkb(&[Some(wkb)], crs).map_err(to_js_err)?;
+    Ok(res.first().and_then(|o| *o).unwrap_or(0.0))
+}
+
+#[wasm_bindgen(js_name = Triangulation)]
+pub struct WasmTriangulation {
+    vertices: Vec<f64>,
+    indices: Vec<u32>,
+}
+
+#[wasm_bindgen(js_class = Triangulation)]
+impl WasmTriangulation {
+    #[wasm_bindgen(getter)]
+    pub fn vertices(&self) -> Vec<f64> {
+        self.vertices.clone()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn indices(&self) -> Vec<u32> {
+        self.indices.clone()
+    }
+}
+
+/// Triangulates a single WKB `Polygon`/`MultiPolygon` using `earcutr`.
+#[wasm_bindgen(js_name = triangulatePolygonWkb)]
+pub fn triangulate_polygon_wkb(wkb: &[u8]) -> Result<WasmTriangulation, JsValue> {
+    let res = triangulate_polygons_wkb(&[Some(wkb)]).map_err(to_js_err)?;
+    Ok(WasmTriangulation {
+        vertices: res.vertices,
+        indices: res.indices,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wasm_crate_disables_parallel_feature() {
+        assert!(!is_parallel_enabled());
+        assert!(!spatial_core_version().is_empty());
+    }
+
+    #[test]
+    fn csr_network_roundtrip_and_trace_json() {
+        let net = NetworkGraph::from_edges(&[0, 1], &[1, 2], &[10.0, 20.0], None, true).unwrap();
+        let csr = net.to_csr_bytes();
+
+        let wasm_net = WasmNetworkGraph::from_bytes(&csr).unwrap();
+        assert_eq!(wasm_net.num_nodes(), 3);
+        assert_eq!(wasm_net.num_edges(), 2);
+
+        let tr_json = wasm_net.trace_json(&[0], "downstream", None, None).unwrap();
+        assert!(tr_json.contains("\"isReachable\":[true,true]"));
+
+        let sp_json = wasm_net.shortest_path_json(0, 2).unwrap();
+        assert!(sp_json.contains("\"found\":true"));
+        assert!(sp_json.contains("\"totalCost\":30.0"));
+    }
 }

@@ -14,6 +14,13 @@ export function resolveLibraryPath(): string {
     return envPath;
   }
 
+  const platformPkg = `@cosmkiwi/bun-polars-${process.platform}-${process.arch}`;
+  try {
+    return Bun.resolveSync(`${platformPkg}/${LIB_FILENAME}`, import.meta.dir);
+  } catch {
+    // Fall back to local Cargo build outputs during workspace development
+  }
+
   const workspaceRoot = resolve(import.meta.dir, "../../..");
   const candidates = [
     resolve(workspaceRoot, "target/release", LIB_FILENAME),
@@ -26,16 +33,11 @@ export function resolveLibraryPath(): string {
     }
   }
 
-  const platformPkg = `@cosmkiwi/bun-polars-${process.platform}-${process.arch}`;
-  try {
-    return Bun.resolveSync(`${platformPkg}/${LIB_FILENAME}`, import.meta.dir);
-  } catch {
-    throw new Error(
-      `Could not locate native library "${LIB_FILENAME}". ` +
-        `Tried:\n  - ${candidates.join("\n  - ")}\n  - ${platformPkg}\n` +
-        `Build it with "cargo build --release -p bun-polars-ffi" or set BUN_POLARS_LIB_PATH.`,
-    );
-  }
+  throw new Error(
+    `Could not locate native library "${LIB_FILENAME}". ` +
+      `Tried:\n  - ${platformPkg}\n  - ${candidates.join("\n  - ")}\n` +
+      `Install the platform package or build locally with "cargo build --release -p bun-polars-ffi" (or set BUN_POLARS_LIB_PATH).`,
+  );
 }
 
 const FFI_SYMBOLS = {
