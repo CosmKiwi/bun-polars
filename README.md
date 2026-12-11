@@ -3,7 +3,7 @@
 [![CI](https://github.com/CosmKiwi/bun-polars/actions/workflows/ci.yml/badge.svg)](https://github.com/CosmKiwi/bun-polars/actions/workflows/ci.yml)
 [![Polars Update Tracker](https://github.com/CosmKiwi/bun-polars/actions/workflows/polars-update.yml/badge.svg)](https://github.com/CosmKiwi/bun-polars/actions/workflows/polars-update.yml)
 [![Rust Edition](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FCosmKiwi%2Fbun-polars%2Fmain%2FCargo.toml&query=%24.workspace.package.edition&label=Rust%20edition&logo=rust&color=orange)](./Cargo.toml)
-[![Rust Polars](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FCosmKiwi%2Fbun-polars%2Fmain%2FCargo.toml&query=%24.workspace.dependencies.polars.version&label=Rust%20Polars&logo=polars&color=24292e)](https://crates.io/crates/polars)
+[![Rust Polars](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FCosmKiwi%2Fbun-polars%2Fmain%2FCargo.toml&query=%24.workspace.dependencies.polars.tag&label=Rust%20Polars&logo=polars&color=24292e)](https://github.com/pola-rs/polars/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
 Native Rust **Polars SQL / `LazyFrame`**, **geospatial (`cosmkiwi-spatial-core`)**, and **network connectivity** engine for Bun (`bun:ffi`) and Edge/Browser runtimes (`wasm32`).
@@ -36,21 +36,23 @@ import { DataFrame, SpatialIndex, NetworkGraph } from "@cosmkiwi/bun-polars";
 
 ## Benchmarks (TPC-H SF1 & WKB Spatial)
 
-Measured on `win32-x64` (`Bun 1.4.3`, `bun-polars-ffi --release` with `mimalloc`, 100% row/checksum parity verified across all 4 engines — see [benchmarks/README.md](./benchmarks/README.md) to reproduce):
+Measured on `linux-x64` (AMD Ryzen 7 5825U, 16 threads, Bun `1.4.5`, `bun-polars-ffi --release` with `mimalloc`, 100% row/checksum parity verified across all 4 engines — see [benchmarks/README.md](./benchmarks/README.md) to reproduce):
 
-- **Versions:** `@cosmkiwi/bun-polars` (Rust Polars `0.55.2`) · `nodejs-polars` `0.26.2` · `python-polars` `2.2.0` · `duckdb` `2.0.1`
+- **Versions:** `@cosmkiwi/bun-polars` (Rust Polars `py-2.2.0`) · `nodejs-polars` `0.26.2` · `python-polars` `2.2.0` · `duckdb` `2.0.1`
 
 | Benchmark | `@cosmkiwi/bun-polars` | `nodejs-polars` | Python Polars | DuckDB |
 | :--- | ---: | ---: | ---: | ---: |
-| **Q1: Scan + Filter + Agg (6M lineitem)** | **21.6 ms** | 21.0 ms | 15.0 ms | 28.3 ms |
-| **Q2: High-Card GroupBy (200k keys)** | **104.3 ms** | 112.3 ms | 77.3 ms | 95.1 ms |
-| **Q4: Filter → Zstd Parquet Sink (1.7M rows)** | **83.2 ms** | 248.3 ms | 74.0 ms | 160.2 ms |
-| **B1: Extract 1.5M `f64` + UTF-8 to JS** | **39.4 ms** | 164.9 ms (`toArray`) / 633.1 ms (`toRecords`) | — | — |
-| **B2: Extract 250k `f64` + WKB Binary** | **12.9 ms** | *Unsupported (throws)* | — | — |
-| **B3: 1,000x small query dispatch** | **80.4 ms** | 94.1 ms | — | — |
-| **S1: Point-in-Polygon (250k × 100 zones)** | **16.3 ms** (`rstar`) | 52.0 ms (JS ray-cast) | — | 303.3 ms (`spatial`) |
-| **S2: Line-to-Polygon Clip (50k × 100 zones)** | **36.6 ms** (`geo`) | — | — | — |
-| **S3: Network Trace + Flow + CSR (100k edges)** | **18.7 ms** (`petgraph`) | — | — | — |
+| **Q1: Scan + Filter + Agg (6M lineitem)** | **22.8 ms** | 40.8 ms | 21.8 ms | 28.6 ms |
+| **Q2: High-Card GroupBy (200k keys)** | **140.0 ms** | 163.1 ms | 128.2 ms | 108.0 ms |
+| **Q3: 3-Way Join + GroupBy (TPC-H)** | **58.8 ms** | 170.2 ms | 154.1 ms | 66.8 ms |
+| **Q4: Filter → Zstd Parquet Sink (1.7M rows)** | **198.5 ms** *(min 130.9)* | 311.8 ms | 128.8 ms | 165.9 ms |
+| **B1: Extract 1.5M `f64` + UTF-8 to JS** | **52.2 ms** | 182.6 ms (`toArray`) / 2,378 ms (`toRecords`) | — | — |
+| **B2: Extract 250k `f64` + WKB Binary** | **13.2 ms** | *Unsupported (throws)* | — | — |
+| **S1: Point-in-Polygon (250k × 100 zones)** | **16.7 ms** (`rstar`) | 46.4 ms (JS ray-cast) | — | 201.9 ms (`spatial`) |
+| **S2: Line-to-Polygon Clip (50k × 100 zones)** | **52.7 ms** (`geo`) | — | — | — |
+| **S3: Network Trace + Flow + CSR (100k edges)** | **23.5 ms** (`petgraph`) | — | — | — |
+
+*(Also verified with 100% test and 4-engine parity pass on `win32-x64` and `linux-arm64`.)*
 
 ## Development & Verification
 

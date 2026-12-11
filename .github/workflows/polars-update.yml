@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       polars_version:
-        description: "Optional crates.io Polars version (e.g. 0.56.0). Leave blank to check latest crates.io."
+        description: "Optional crates.io Polars version (e.g. 0.56.0). Leave blank to track latest py-* release tag."
         required: false
         type: string
       polars_rev:
@@ -44,6 +44,8 @@ jobs:
 
       - name: Resolve target Polars version and update Cargo.toml
         id: check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           ARGS=("--apply" "--github-output")

@@ -14,7 +14,7 @@ repository = "https://github.com/CosmKiwi/bun-polars"
 
 [workspace.dependencies]
 # Managed by scripts/check-polars-update.ts and .github/workflows/polars-update.yml
-polars = { version = "0.55.2", default-features = false, features = [
+polars = { git = "https://github.com/pola-rs/polars.git", tag = "py-2.2.0", default-features = false, features = [
     "lazy",
     "sql",
     "parquet",
@@ -43,3 +43,7 @@ wasm-bindgen = "0.2"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+[patch.crates-io]
+# Required by pola-rs/polars git tags (adds prefetch_get / prefetch_insert to HashTable)
+hashbrown = { git = "https://github.com/pola-rs/hashbrown", rev = "d76a6f81abd8f388676aff15068236a8d21c7e1a" }

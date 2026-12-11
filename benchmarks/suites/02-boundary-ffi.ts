@@ -74,7 +74,7 @@ export function runBoundaryFfiSuite(): BenchResult[] {
       timeBench("boundary", "B2: Extract 250k f64 + WKB Binary", "nodejs-polars (toArray)", () => {
         const df = pl.readParquet(pointsPath, { columns: ["lon", "lat", "geom"] });
         const lon = df.getColumn("lon").toArray() as number[];
-        const geoms = df.getColumn("geom").toArray() as Uint8Array[];
+        const geoms = df.getColumn("geom").toArray() as unknown as Uint8Array[];
         let sum = 0;
         let byteLen = 0;
         for (let i = 0; i < lon.length; i++) {

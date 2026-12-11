@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 /**
- * Checks for upstream Rust Polars updates (crates.io by default, or an explicit
- * crates.io version / pola-rs/polars git tag or rev) and optionally rewrites
- * the workspace `polars` dependency in root `Cargo.toml`.
+ * Checks for upstream Rust Polars updates (latest stable `pola-rs/polars` `py-*`
+ * release tag by default, or an explicit crates.io `--version` / `--rev` tag or SHA)
+ * and optionally rewrites the workspace `polars` dependency in root `Cargo.toml`.
  */
 
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
@@ -94,6 +94,34 @@ export function planCargoTomlUpdate(cargoToml: string, target: TargetSpec): Upda
   };
 }
 
+export async function fetchLatestPythonPolarsTag(): Promise<string> {
+  const headers: Record<string, string> = {
+    Accept: "application/vnd.github+json",
+    "User-Agent": "cosmkiwi-bun-polars-ci (https://github.com/CosmKiwi/bun-polars)",
+  };
+  if (process.env.GITHUB_TOKEN) {
+    headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+  }
+  const res = await fetch("https://api.github.com/repos/pola-rs/polars/releases?per_page=30", {
+    headers,
+  });
+  if (!res.ok) {
+    throw new Error(`GitHub Releases API returned HTTP ${res.status} ${res.statusText}`);
+  }
+  const releases = (await res.json()) as {
+    tag_name?: string;
+    draft?: boolean;
+    prerelease?: boolean;
+  }[];
+  const match = releases.find(
+    (r) => !r.draft && !r.prerelease && typeof r.tag_name === "string" && /^py-\d+\.\d+\.\d+$/.test(r.tag_name),
+  );
+  if (!match?.tag_name) {
+    throw new Error("Could not find a stable py-X.Y.Z release tag on pola-rs/polars");
+  }
+  return match.tag_name;
+}
+
 export async function fetchLatestCratesIoVersion(): Promise<string> {
   const res = await fetch("https://crates.io/api/v1/crates/polars", {
     headers: {
@@ -155,8 +183,8 @@ async function main() {
   } else if (version) {
     target = { kind: "crates-io", value: version };
   } else {
-    const latest = await fetchLatestCratesIoVersion();
-    target = { kind: "crates-io", value: latest };
+    const latestTag = await fetchLatestPythonPolarsTag();
+    target = { kind: "git-tag", value: latestTag };
   }
 
   const cargoTomlPath = resolve(import.meta.dir, "../Cargo.toml");

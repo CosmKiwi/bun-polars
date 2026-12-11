@@ -264,10 +264,37 @@ pub fn format_dtype(dt: &DataType) -> String {
     }
 }
 
+/// Appends a column to `df`, initializing height from the first column when `df` has no columns yet.
+pub fn append_column(df: &mut DataFrame, series: Series) -> Result<(), String> {
+    if df.width() == 0 {
+        *df = DataFrame::new_infer_height(vec![series.into()]).map_err(|e| e.to_string())?;
+        Ok(())
+    } else {
+        df.with_column(series.into())
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+}
+
+pub fn slice_df(df: &DataFrame, offset: i64, len: usize) -> DataFrame {
+    let slice = if offset >= 0 {
+        Slice::Positive {
+            offset: offset as usize,
+            len,
+        }
+    } else {
+        Slice::Negative {
+            offset_from_end: offset.unsigned_abs() as usize,
+            len,
+        }
+    };
+    df.slice(slice)
+}
+
 /// Converts a slice of rows into a JSON array of objects, safely handling
 /// `Binary`, `List`, `Null`, and 64-bit integers without throwing.
 pub fn rows_to_json(df: &DataFrame, offset: i64, len: usize) -> Result<String, String> {
-    let sliced = df.slice(offset, len);
+    let sliced = slice_df(df, offset, len);
     let height = sliced.height();
     let cols = sliced.columns();
     let mut rows = Vec::with_capacity(height);
