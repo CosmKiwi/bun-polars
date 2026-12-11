@@ -5,6 +5,7 @@
 **/dist
 /pkg
 **/pkg
+/docs-site
 
 # Dependencies
 node_modules/

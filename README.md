@@ -6,6 +6,9 @@
 [![Rust Polars](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FCosmKiwi%2Fbun-polars%2Fmain%2FCargo.toml&query=%24.workspace.dependencies.polars.tag&label=Rust%20Polars&logo=polars&color=24292e)](https://github.com/pola-rs/polars/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
+> [!WARNING]
+> **Experimental / Early Preview (`0.x`):** APIs may change before `1.0`. This is an independent community project and is not affiliated with or endorsed by Polars BV or Bun/Oven.
+
 Native Rust **Polars SQL / `LazyFrame`**, **geospatial (`cosmkiwi-spatial-core`)**, and **network connectivity** engine for Bun (`bun:ffi`) and Edge/Browser runtimes (`wasm32`).
 
 See [architecture.md](./architecture.md) for the full design specification.
@@ -25,7 +28,9 @@ import { DataFrame, SpatialIndex, NetworkGraph } from "@cosmkiwi/bun-polars";
 // Lazy Parquet scan -> Polars SQL -> streaming collect with deterministic disposal
 {
   using raw = DataFrame.scanParquet("assets.parquet");
-  using filtered = raw.sql(`SELECT id, length_m FROM self WHERE status = 'ACTIVE'`);
+  using filtered = raw.sql(
+    `SELECT id, length_m FROM self WHERE status = 'ACTIVE'`,
+  );
   using df = filtered.collect({ streaming: true });
 
   // Zero-copy typed array extraction
@@ -40,19 +45,19 @@ Measured on `linux-x64` (AMD Ryzen 7 5825U, 16 threads, Bun `1.4.5`, `bun-polars
 
 - **Versions:** `@cosmkiwi/bun-polars` (Rust Polars `py-2.2.0`) · `nodejs-polars` `0.26.2` · `python-polars` `2.2.0` · `duckdb` `2.0.1`
 
-| Benchmark | `@cosmkiwi/bun-polars` | `nodejs-polars` | Python Polars | DuckDB |
-| :--- | ---: | ---: | ---: | ---: |
-| **Q1: Scan + Filter + Agg (6M lineitem)** | **22.8 ms** | 40.8 ms | 21.8 ms | 28.6 ms |
-| **Q2: High-Card GroupBy (200k keys)** | **140.0 ms** | 163.1 ms | 128.2 ms | 108.0 ms |
-| **Q3: 3-Way Join + GroupBy (TPC-H)** | **58.8 ms** | 170.2 ms | 154.1 ms | 66.8 ms |
-| **Q4: Filter → Zstd Parquet Sink (1.7M rows)** | **198.5 ms** *(min 130.9)* | 311.8 ms | 128.8 ms | 165.9 ms |
-| **B1: Extract 1.5M `f64` + UTF-8 to JS** | **52.2 ms** | 182.6 ms (`toArray`) / 2,378 ms (`toRecords`) | — | — |
-| **B2: Extract 250k `f64` + WKB Binary** | **13.2 ms** | *Unsupported (throws)* | — | — |
-| **S1: Point-in-Polygon (250k × 100 zones)** | **16.7 ms** (`rstar`) | 46.4 ms (JS ray-cast) | — | 201.9 ms (`spatial`) |
-| **S2: Line-to-Polygon Clip (50k × 100 zones)** | **52.7 ms** (`geo`) | — | — | — |
-| **S3: Network Trace + Flow + CSR (100k edges)** | **23.5 ms** (`petgraph`) | — | — | — |
+| Benchmark                                       |   `@cosmkiwi/bun-polars` |                               `nodejs-polars` | Python Polars |               DuckDB |
+| :---------------------------------------------- | -----------------------: | --------------------------------------------: | ------------: | -------------------: |
+| **Q1: Scan + Filter + Agg (6M lineitem)**       |              **22.8 ms** |                                       40.8 ms |       21.8 ms |              28.6 ms |
+| **Q2: High-Card GroupBy (200k keys)**           |             **140.0 ms** |                                      163.1 ms |      128.2 ms |             108.0 ms |
+| **Q3: 3-Way Join + GroupBy (TPC-H)**            |              **58.8 ms** |                                      170.2 ms |      154.1 ms |              66.8 ms |
+| **Q4: Filter → Zstd Parquet Sink (1.7M rows)**  |             **198.5 ms** |                                      311.8 ms |      128.8 ms |             165.9 ms |
+| **B1: Extract 1.5M `f64` + UTF-8 to JS**        |              **52.2 ms** | 182.6 ms (`toArray`) / 2,378 ms (`toRecords`) |             — |                    — |
+| **B2: Extract 250k `f64` + WKB Binary**         |              **13.2 ms** |                                             — |             — |                    — |
+| **S1: Point-in-Polygon (250k × 100 zones)**     |    **16.7 ms** (`rstar`) |                         46.4 ms (JS ray-cast) |             — | 201.9 ms (`spatial`) |
+| **S2: Line-to-Polygon Clip (50k × 100 zones)**  |      **52.7 ms** (`geo`) |                                             — |             — |                    — |
+| **S3: Network Trace + Flow + CSR (100k edges)** | **23.5 ms** (`petgraph`) |                                             — |             — |                    — |
 
-*(Also verified with 100% test and 4-engine parity pass on `win32-x64` and `linux-arm64`.)*
+_(Also verified with 100% test and 4-engine parity pass on `win32-x64` and `linux-arm64`.)_
 
 ## Development & Verification
 

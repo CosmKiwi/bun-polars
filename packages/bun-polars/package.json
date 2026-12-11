@@ -18,6 +18,23 @@
     "type": "git",
     "url": "https://github.com/CosmKiwi/bun-polars.git"
   },
+  "homepage": "https://github.com/CosmKiwi/bun-polars#readme",
+  "bugs": {
+    "url": "https://github.com/CosmKiwi/bun-polars/issues"
+  },
+  "keywords": [
+    "polars",
+    "bun",
+    "ffi",
+    "dataframe",
+    "sql",
+    "parquet",
+    "arrow",
+    "geospatial",
+    "wkb",
+    "wasm",
+    "cloudflare-workers"
+  ],
   "engines": {
     "bun": ">=1.2.0"
   }

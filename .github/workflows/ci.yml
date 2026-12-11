@@ -1,6 +1,11 @@
 name: CI
 
 on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "LICENSE"
   pull_request:
     paths-ignore:
       - "**/*.md"
@@ -62,6 +67,7 @@ jobs:
 
   cross-platform-ffi:
     name: Bun FFI tests (${{ matrix.os }})
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
