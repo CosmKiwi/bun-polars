@@ -73,7 +73,7 @@ Arrow buffers allocated in Rust are invisible to JavaScriptCore's garbage collec
 ```typescript
 using raw = DataFrame.scanParquet("assets.parquet");
 using filtered = raw.sql(`SELECT * FROM self WHERE status = 'ACTIVE'`);
-using materialized = filtered.collect({ streaming: true });
+using materialized = filtered.collect(); // streaming by default in Polars 2.x
 // Handles automatically freed in Rust at scope exit
 ```
 
@@ -96,10 +96,11 @@ Most tabular transforms compile to SQL executed against Polars' `SQLContext` (lo
 
 | Category | Methods / Operations | Notes |
 | :--- | :--- | :--- |
-| **I/O & Construction** | `scanParquet(pathOrUrl)`, `readParquet(path, { nRows, columns })`, `scanCsv(path, opts)`, `readCsv(path, opts)`, `readNdjson(bytes)`, `readIpc(bytes)`, `writeIpc()`, `fromColumns(record)`, `writeParquet(path, { compression })`, `sinkParquet(path, { compression })` | `scan*` returns `LazyFrame` (supports HTTP Range reads via Polars `cloud`); `read*` returns eager `DataFrame`. |
+| **I/O & Construction** | `scanParquet(pathOrPaths)`, `readParquet(path, { nRows, columns })`, `scanCsv(path, opts)`, `readCsv(path, opts)`, `readNdjson(bytes)`, `readIpc(bytes)`, `writeIpc()`, `fromColumns(record)`, `writeParquet(path, { compression })`, `sinkParquet(path, { compression })` | `scanParquet` accepts a single path, glob, URL (HTTP Range reads via Polars `cloud`), or `string[]` list of paths and returns `LazyFrame`; `read*` returns eager `DataFrame`. |
+| **Execution & Planning** | `lf.collect({ engine?: "auto" \| "streaming" \| "in-memory" })`, `lf.explain(optimized?)` | Polars 2.x runs on the streaming engine (with spill-to-disk) by default; `explain()` returns the logical query plan for inspecting pushdowns. |
 | **Combining** | `DataFrame.concat(dfs, { how: "vertical" \| "diagonal" })`, `LazyFrame.concat(frames, opts)` | Native Polars vertical and diagonal schema-aligning concat. |
 | **Metadata** | `columns: string[]`, `height: number`, `schema: Record<string, DType>` | Safely reports `Binary` (WKB) and `List(Float64)` columns without throwing. |
-| **SQL Querying** | `df.sql(query, tables?)`, `lf.sql(query, tables?)` | Registers `self` plus any named lookup/join frames in a local `SQLContext` (passing 64-bit generational handles as decimal strings). |
+| **SQL Querying** | `LazyFrame.sql(query, tables?)`, `DataFrame.sql(query, tables?)`, `lf.sql(query, tables?)`, `df.sql(query, tables?)` | Standalone static overloads query `read_parquet(...)` / named tables directly; instance methods also register `self` in a local `SQLContext` (passing 64-bit generational handles as decimal strings). |
 | **Native Scalar Helpers** | `df.withHash64(sources, target, opts?)`, `df.withUnixDate(src, target, format)` | Runs directly on Arrow buffers in Rust for FNV-1a 64-bit hashing and `YYYYMMDD` / `(year << 4) \| month` bit-packing. |
 | **Inspection** | `rows(offset?, len?)`, `row(idx)`, `slice(offset, len)`, `getColumn(name)` | Used for previews, scalar assertions, and small summaries. |
 

@@ -88,6 +88,13 @@ All direct Polars calls are isolated in `crates/bun-polars-ffi/src/polars_compat
 - When a new Polars release passes `cargo check`, `cargo clippy`, `cargo test`, and `bun test packages/bun-polars/test/contract`, CI opens a ready-to-merge PR.
 - When upstream introduces breaking API changes, CI opens a **Draft PR** with `Cargo.toml` / `Cargo.lock` already bumped and the compiler/test diagnostics attached so `polars_compat.rs` can be patched directly on the branch.
 
+## Inspirations & References
+
+- **Core Foundations:** Built on [Polars](https://pola.rs/) (Arrow-native SQL & streaming engine), [Bun](https://bun.sh/) (`bun:ffi`), and the Rust geospatial/graph ecosystem ([`geo`](https://github.com/georust/geo), [`rstar`](https://github.com/georust/rstar), [`earcutr`](https://github.com/frewsxcv/earcutr), [`petgraph`](https://github.com/petgraph/petgraph), and [`mimalloc`](https://github.com/microsoft/mimalloc)).
+- **Polars 2.x Streaming & Spilling:** Khuyen Tran ([CodeCut](https://codecut.ai/)) — practical benchmarks on Polars 2.x streaming defaults, partitioned group-bys, spilling joins, and DuckDB vs. Polars memory trade-offs.
+- **Production Embedded TypeScript Analytics:** Barry Jones (Violet Labs, *Ducks in a Row*) — production container lessons on allocator RSS retention, isolated spill directories, and safe SQL sandboxing for multi-tenant dashboards and AI agents.
+- **Future Geospatial & Distributed Directions:** Geoff Boeing ([OSMnx](https://osmnx.readthedocs.io/)) for local `.osm.pbf` road/network graph extraction and Hardcharger for Parquet row-group sharding patterns (see [ROADMAP.md](./ROADMAP.md)).
+
 ## License
 
 MIT

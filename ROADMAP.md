@@ -23,7 +23,9 @@ This document tracks the current baseline and potential future directions for `@
 ## `0.2.x` — Production Hardening & Edge Scale
 
 - **SQL Sandbox (`{ allowFileScans: false }`) for Multi-Tenant & AI Agents:**
-  - AST-level SQL validation (via `sqlparser`, already in the `polars-sql` dependency tree) before `SQLContext::execute()` to optionally block file-reading table functions (`read_parquet`, `read_csv`, `read_ndjson`, `read_ipc`) and DDL/write statements. Because `SQLContext` only exposes explicitly bound frames, this provides a zero-config SQL sandbox for Bun MCP servers, AI agents, and multi-tenant dashboards without interfering with host/TLS access.
+  - AST-level SQL validation (via `sqlparser`, already in the `polars-sql` dependency tree) before `SQLContext::execute()` to optionally block file-reading table functions (`read_parquet`, `read_csv`, `read_ndjson`, `read_ipc`) and DDL/`COPY` write statements. Because `SQLContext` only exposes explicitly bound frames, this provides a zero-config SQL sandbox for Bun MCP servers, AI agents, and multi-tenant dashboards without interfering with host/TLS access.
+- **Polars 2.2 SQL Enhancements (`COPY TO`, `PIVOT`, Views/Macros & Bind Parameters):**
+  - Contract tests for `COPY (...) TO`, `PIVOT`, and SQL views/macros, plus native `$1` / `$param` parameter bindings on `LazyFrame.sql()` / `DataFrame.sql()` to eliminate string interpolation.
 - **Cloud & Async Object-Store I/O (`s3://`, `gs://`, `az://`, `https://`):**
   - Wire Polars `cloud` / `aws` / `gcp` / `azure` / `http` features with typed `cloudOptions` (credentials, custom endpoints for Cloudflare R2 / MinIO, retry/timeout settings) and contract tests for parallel HTTP/S3 Parquet range reads.
 - **Parquet Row-Group & Slice Sharding:**
@@ -39,10 +41,10 @@ This document tracks the current baseline and potential future directions for `@
 
 - **Parquet Column Encryption:**
   - Expose Polars `ParquetEncryptionProperties` / `ParquetDecryptionProperties` for column-level encryption of sensitive fields while keeping non-sensitive columns readable without keys.
-- **Parameterized SQL & Interop:**
-  - Safe bind-parameter support for `LazyFrame.sql()` / `DataFrame.sql()` to eliminate string interpolation in application queries.
-  - Explore Arrow C Data Interface interop for zero-copy handoff with other native libraries.
+- **Arrow C Data Interface Interop:**
+  - Explore zero-copy Arrow C Data Interface handoff with other native libraries.
 - **Extended Spatial & Graph Capabilities:**
+  - Local OpenStreetMap `.osm.pbf` reader (`readOsmPbf` / `scanOsmPbf` via pure-Rust `osmpbf`) producing Polars DataFrames of nodes and routable edges with WKB geometries that feed directly into `SpatialIndex` (`rstar`) and `NetworkGraph` (`petgraph`) without Overpass API limits.
   - Polygon-to-polygon spatial joins / overlay operations and GeoParquet metadata / CRS preservation.
   - Incremental graph mutation / dynamic edge-weight overlays without rebuilding the full CSR `.graph.bin`.
 - **`1.0.0` Stability Freeze:**
