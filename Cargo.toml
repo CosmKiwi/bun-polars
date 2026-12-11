@@ -7,7 +7,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/CosmKiwi/bun-polars"
@@ -29,7 +29,7 @@ polars = { git = "https://github.com/pola-rs/polars.git", tag = "py-2.2.0", defa
 ] }
 earcutr = "0.4"
 geo = "0.29"
-mimalloc = { version = "0.1", default-features = false }
+mimalloc = { version = "0.1", default-features = false, features = ["local_dynamic_tls"] }
 parking_lot = "0.12"
 petgraph = "0.6"
 rayon = "1.10"
