@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { DataFrame, liveHandleCount } from "../../src/index";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DataFrame, LazyFrame, liveHandleCount } from "../../src/index";
 
 describe("Polars contract: SQL dialect parity and concat", () => {
   test("Kea concat_text, unique, filter, and agg via Polars SQL", () => {
@@ -111,5 +114,62 @@ describe("Polars contract: SQL dialect parity and concat", () => {
     }
 
     expect(liveHandleCount()).toBe(baseline);
+  });
+
+  test("standalone LazyFrame.sql / DataFrame.sql, explain() pushdown, and SQL window functions", () => {
+    const baseline = liveHandleCount();
+    const dir = mkdtempSync(join(tmpdir(), "bun-polars-sql-"));
+    const pqPath = join(dir, "sales.parquet");
+
+    try {
+      {
+        using src = DataFrame.fromColumns({
+          category: ["A", "A", "B", "B"],
+          amount: [10.0, 30.0, 100.0, 200.0],
+          unused: [1, 2, 3, 4],
+        });
+        src.writeParquet(pqPath);
+      }
+
+      // Standalone SQL reading Parquet directly + explain() verifying projection/predicate pushdown
+      const pqUrl = pqPath.replace(/\\/g, "/");
+      {
+        using lf = LazyFrame.sql(
+          `SELECT category, amount FROM read_parquet('${pqUrl}') WHERE amount > 20`,
+        );
+        const plan = lf.explain(true);
+        expect(plan).toContain("PROJECT");
+        expect(plan).toContain("SELECTION");
+
+        using df = lf.collect();
+        expect(df.height).toBe(3);
+      }
+
+      // Standalone DataFrame.sql with SQL window functions OVER (PARTITION BY ...)
+      {
+        using sales = DataFrame.readParquet(pqPath);
+        using windowed = DataFrame.sql(
+          `
+          SELECT
+            category,
+            amount,
+            AVG(amount) OVER (PARTITION BY category) AS cat_avg
+          FROM sales
+          ORDER BY amount
+          `,
+          { sales },
+        );
+        expect(windowed.rows()).toEqual([
+          { category: "A", amount: 10, cat_avg: 20 },
+          { category: "A", amount: 30, cat_avg: 20 },
+          { category: "B", amount: 100, cat_avg: 150 },
+          { category: "B", amount: 200, cat_avg: 150 },
+        ]);
+      }
+
+      expect(liveHandleCount()).toBe(baseline);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -147,6 +147,10 @@ const FFI_SYMBOLS = {
     args: [FFIType.u64, FFIType.u8],
     returns: FFIType.u64,
   },
+  bp_lf_explain: {
+    args: [FFIType.u64, FFIType.u8, FFIType.ptr, FFIType.ptr],
+    returns: FFIType.i32,
+  },
   bp_df_lazy: {
     args: [FFIType.u64],
     returns: FFIType.u64,

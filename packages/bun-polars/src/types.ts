@@ -39,7 +39,12 @@ export interface WriteParquetOptions {
   compressionLevel?: number;
 }
 
+export type CollectEngine = "auto" | "streaming" | "in-memory";
+
 export interface CollectOptions {
+  /** Execution engine (`"auto"` defaults to streaming in Polars 2.0; use `"in-memory"` to opt out). */
+  engine?: CollectEngine;
+  /** Shorthand for `engine: "streaming"`. */
   streaming?: boolean;
 }
 

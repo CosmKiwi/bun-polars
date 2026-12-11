@@ -39,6 +39,9 @@ import { DataFrame, SpatialIndex, NetworkGraph } from "@cosmkiwi/bun-polars";
 }
 ```
 
+> [!NOTE]
+> **Polars 2.0 defaults (`py-2.2.0`):** `collect()` and SQL queries run on the streaming engine (with automatic spill-to-disk) by default—pass `collect({ engine: "in-memory" })` to opt out. Because streaming `JOIN` and `GROUP BY` do not preserve input row order, add an explicit `ORDER BY` when deterministic ordering is required, and pass typed integer arrays (`Int32Array` / `Uint32Array` / `BigInt64Array`) to `DataFrame.fromColumns()` for integer ID columns.
+
 ## Benchmarks (TPC-H SF1 & WKB Spatial)
 
 Measured on `linux-x64` (AMD Ryzen 7 5825U, 16 threads, Bun `1.4.5`, `bun-polars-ffi --release` with `mimalloc`, 100% row/checksum parity verified across all 4 engines — see [benchmarks/README.md](./benchmarks/README.md) to reproduce):

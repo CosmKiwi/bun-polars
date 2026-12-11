@@ -5,6 +5,7 @@ import {
   encodeJson,
   encodeUtf8,
   getNativeLib,
+  readOwnedString,
 } from "./ffi";
 import { NativeHandle } from "./handle";
 import type { DataFrame } from "./data-frame";
@@ -68,8 +69,36 @@ export class LazyFrame extends NativeHandle {
   }
 
   /**
+   * Executes a standalone Polars SQL query (e.g. `SELECT * FROM read_parquet('...')`
+   * or against named tables passed in `tables`) without requiring a `self` frame.
+   */
+  static sql(query: string, tables?: Record<string, DataFrame | LazyFrame>): LazyFrame {
+    const lib = getNativeLib();
+    const queryBytes = encodeUtf8(query);
+    const tableRefs = tables
+      ? Object.entries(tables).map(([name, frame]) => ({
+          name,
+          handle: frame.rawHandle.toString(),
+        }))
+      : undefined;
+    const tablesBytes = encodeJson(tableRefs);
+
+    const h = lib.symbols.bp_sql_execute(
+      0n,
+      bufPtr(queryBytes),
+      BigInt(queryBytes.byteLength),
+      bufPtr(tablesBytes),
+      BigInt(tablesBytes.byteLength),
+    );
+    return new LazyFrame(checkHandle(h, "LazyFrame.sql"));
+  }
+
+  /**
    * Executes a Polars SQL query against `self` (plus any named tables) and returns
    * a new `LazyFrame` logical plan.
+   *
+   * Note: Under Polars 2.0's default streaming engine, `JOIN` and `GROUP BY` do not
+   * guarantee input row order — add an explicit `ORDER BY` when deterministic ordering is required.
    */
   sql(query: string, tables?: Record<string, DataFrame | LazyFrame>): LazyFrame {
     const lib = getNativeLib();
@@ -92,14 +121,31 @@ export class LazyFrame extends NativeHandle {
     return new LazyFrame(checkHandle(h, "LazyFrame.sql"));
   }
 
+  /** Returns the Polars logical query plan (optimized by default) for inspecting pushdowns. */
+  explain(optimized = true): string {
+    const lib = getNativeLib();
+    return readOwnedString((outPtr, outLen) =>
+      lib.symbols.bp_lf_explain(this.handle, optimized ? 1 : 0, outPtr, outLen),
+    );
+  }
+
   /** Materializes this `LazyFrame` into an eager `DataFrame`. */
   collect(opts?: CollectOptions): DataFrame {
     if (!dataFrameCtor) {
       throw new Error("DataFrame factory not initialized");
     }
     const lib = getNativeLib();
-    const streaming = opts?.streaming ? 1 : 0;
-    const h = lib.symbols.bp_lf_collect(this.handle, streaming);
+    let engineTag = 0;
+    if (opts?.engine === "streaming") {
+      engineTag = 1;
+    } else if (opts?.engine === "in-memory") {
+      engineTag = 2;
+    } else if (opts?.engine === "auto") {
+      engineTag = 0;
+    } else if (opts?.streaming) {
+      engineTag = 1;
+    }
+    const h = lib.symbols.bp_lf_collect(this.handle, engineTag);
     return dataFrameCtor(checkHandle(h, "LazyFrame.collect"));
   }
 

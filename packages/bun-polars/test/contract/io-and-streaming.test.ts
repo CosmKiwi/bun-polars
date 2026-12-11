@@ -41,12 +41,14 @@ describe("Polars contract: I/O and streaming", () => {
       filtered.sinkParquet(sinkPath, { compression: "zstd" });
 
       using sinkScan = LazyFrame.scanParquet(sinkPath);
-      using streamed = sinkScan.collect({ streaming: true });
+      using streamed = sinkScan.collect({ engine: "streaming" });
+      using inMemory = sinkScan.collect({ engine: "in-memory" });
       expect(streamed.height).toBe(2);
       expect(streamed.rows()).toEqual([
         { id: 1, length_m: 12.5 },
         { id: 3, length_m: 99.25 },
       ]);
+      expect(inMemory.rows()).toEqual(streamed.rows());
     }
 
     expect(liveHandleCount()).toBe(baseline);

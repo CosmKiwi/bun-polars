@@ -284,6 +284,15 @@ export class DataFrame extends NativeHandle {
     return LazyFrame.scanCsv(path, opts);
   }
 
+  /**
+   * Executes a standalone Polars SQL query (e.g. `SELECT * FROM read_parquet('...')`
+   * or against named tables) and returns the materialized `DataFrame`.
+   */
+  static sql(query: string, tables?: Record<string, DataFrame | LazyFrame>): DataFrame {
+    using lf = LazyFrame.sql(query, tables);
+    return lf.collect();
+  }
+
   static readParquet(path: string, opts?: ReadParquetOptions): DataFrame {
     const lib = getNativeLib();
     const pathBytes = encodeUtf8(path);
@@ -323,6 +332,14 @@ export class DataFrame extends NativeHandle {
     return new DataFrame(checkHandle(h, "DataFrame.readIpc"));
   }
 
+  /**
+   * Constructs a `DataFrame` from typed arrays, nullable typed array descriptors,
+   * or JS arrays.
+   *
+   * Note: Plain JS `number[]` arrays are encoded as `Float64`. For integer ID columns
+   * (especially when filtering with `IN` / `is_in` under Polars 2.0's strict numeric rules),
+   * pass `Int32Array`, `Uint32Array`, `BigInt64Array`, or `bigint[]`.
+   */
   static fromColumns(record: Record<string, ColumnInput>): DataFrame {
     const lib = getNativeLib();
     const h = checkHandle(lib.symbols.bp_df_empty(), "DataFrame.fromColumns");
@@ -390,6 +407,9 @@ export class DataFrame extends NativeHandle {
   /**
    * Executes a Polars SQL query against `self` (plus any named lookup/join frames)
    * and returns the materialized `DataFrame`.
+   *
+   * Note: Under Polars 2.0's default streaming engine, `JOIN` and `GROUP BY` do not
+   * guarantee input row order — add an explicit `ORDER BY` when deterministic ordering is required.
    */
   sql(query: string, tables?: Record<string, DataFrame | LazyFrame>): DataFrame {
     const lib = getNativeLib();

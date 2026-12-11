@@ -329,13 +329,31 @@ pub unsafe extern "C" fn bp_df_append_binary_col(
 // Execution, Concatenation, Metadata & Inspection
 // ---------------------------------------------------------------------------
 
-/// Materializes a `LazyFrame` into a `DataFrame` handle.
+/// Materializes a `LazyFrame` into a `DataFrame` handle (`engine_tag`: `0`=auto, `1`=streaming, `2`=in-memory).
 #[unsafe(no_mangle)]
-pub extern "C" fn bp_lf_collect(lf_handle: u64, streaming: u8) -> u64 {
+pub extern "C" fn bp_lf_collect(lf_handle: u64, engine_tag: u8) -> u64 {
     abi::ffi_try_handle(|| {
         let lf = registry::clone_as_lazy(lf_handle)?;
-        let df = polars_compat::collect_lazy(lf, streaming != 0)?;
+        let df = polars_compat::collect_lazy(lf, engine_tag)?;
         Ok(registry::insert(HandleEntry::DataFrame(df)))
+    })
+}
+
+/// Writes the logical query plan (`explain`) of a `LazyFrame` to `(out_ptr, out_len)`.
+///
+/// # Safety
+/// `out_ptr` and `out_len` must be valid, non-null writable pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_lf_explain(
+    lf_handle: u64,
+    optimized: u8,
+    out_ptr: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    abi::ffi_try(|| unsafe {
+        let lf = registry::clone_as_lazy(lf_handle)?;
+        let plan = polars_compat::explain_lazy(&lf, optimized != 0)?;
+        abi::write_owned_bytes(plan.into_bytes(), out_ptr, out_len)
     })
 }
 
@@ -490,7 +508,11 @@ pub unsafe extern "C" fn bp_sql_execute(
         let query = abi::read_str(query_ptr, query_len)?;
         let table_refs: Vec<NamedTableRef> = abi::read_optional_json(tables_ptr, tables_len)?;
 
-        let self_lf = registry::clone_as_lazy(self_handle)?;
+        let self_lf = if self_handle != 0 {
+            Some(registry::clone_as_lazy(self_handle)?)
+        } else {
+            None
+        };
         let mut named = Vec::with_capacity(table_refs.len());
         for t in table_refs {
             let h: u64 = t.handle.parse().map_err(|_| {
