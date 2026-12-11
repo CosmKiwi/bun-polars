@@ -11,7 +11,7 @@
 
 Native Rust **Polars SQL / `LazyFrame`**, **geospatial (`cosmkiwi-spatial-core`)**, and **network connectivity** engine for Bun (`bun:ffi`) and Edge/Browser runtimes (`wasm32`).
 
-See [architecture.md](./architecture.md) for the full design specification and [ROADMAP.md](./ROADMAP.md) for planned future directions.
+See [ARCHITECTURE.md](https://github.com/CosmKiwi/bun-polars/blob/main/ARCHITECTURE.md) for the full design specification and [ROADMAP.md](https://github.com/CosmKiwi/bun-polars/blob/main/ROADMAP.md) for planned future directions.
 
 ## Workspace Layout
 
@@ -31,7 +31,7 @@ import { DataFrame, SpatialIndex, NetworkGraph } from "@cosmkiwi/bun-polars";
   using filtered = raw.sql(
     `SELECT id, length_m FROM self WHERE status = 'ACTIVE'`,
   );
-  using df = filtered.collect({ streaming: true });
+  using df = filtered.collect();
 
   // Zero-copy typed array extraction
   const { data, validity } = df.getColumn("length_m").toTypedArray();
@@ -92,8 +92,8 @@ All direct Polars calls are isolated in `crates/bun-polars-ffi/src/polars_compat
 
 - **Core Foundations:** Built on [Polars](https://pola.rs/) (Arrow-native SQL & streaming engine), [Bun](https://bun.sh/) (`bun:ffi`), and the Rust geospatial/graph ecosystem ([`geo`](https://github.com/georust/geo), [`rstar`](https://github.com/georust/rstar), [`earcutr`](https://github.com/frewsxcv/earcutr), [`petgraph`](https://github.com/petgraph/petgraph), and [`mimalloc`](https://github.com/microsoft/mimalloc)).
 - **Polars 2.x Streaming & Spilling:** Khuyen Tran ([CodeCut](https://codecut.ai/)) — practical benchmarks on Polars 2.x streaming defaults, partitioned group-bys, spilling joins, and DuckDB vs. Polars memory trade-offs.
-- **Production Embedded TypeScript Analytics:** Barry Jones (Violet Labs, *Ducks in a Row*) — production container lessons on allocator RSS retention, isolated spill directories, and safe SQL sandboxing for multi-tenant dashboards and AI agents.
-- **Future Geospatial & Distributed Directions:** Geoff Boeing ([OSMnx](https://osmnx.readthedocs.io/)) for local `.osm.pbf` road/network graph extraction and Hardcharger for Parquet row-group sharding patterns (see [ROADMAP.md](./ROADMAP.md)).
+- **Production Embedded TypeScript Analytics:** Barry Jones (Violet Labs, _Ducks in a Row_) — production container lessons on allocator RSS retention, isolated spill directories, and safe SQL sandboxing for multi-tenant dashboards and AI agents.
+- **Future Geospatial & Distributed Directions:** Geoff Boeing ([OSMnx](https://osmnx.readthedocs.io/)) for local `.osm.pbf` road/network graph extraction and Hardcharger for Parquet row-group sharding patterns (see [ROADMAP.md](https://github.com/CosmKiwi/bun-polars/blob/main/ROADMAP.md)).
 
 ## License
 
