@@ -19,18 +19,28 @@ fn main() {
 fn extract_polars_version(lock_path: &PathBuf) -> Option<String> {
     let content = fs::read_to_string(lock_path).ok()?;
     let mut in_polars_pkg = false;
+    let mut version: Option<String> = None;
     for line in content.lines() {
         let trimmed = line.trim();
         if trimmed == "[[package]]" {
+            if in_polars_pkg && version.is_some() {
+                return version;
+            }
             in_polars_pkg = false;
         } else if trimmed == r#"name = "polars""# {
             in_polars_pkg = true;
-        } else if in_polars_pkg
-            && let Some(rest) = trimmed.strip_prefix("version = \"")
-            && let Some(ver) = rest.strip_suffix('"')
-        {
-            return Some(ver.to_string());
+        } else if in_polars_pkg {
+            if let Some(rest) = trimmed.strip_prefix("version = \"")
+                && let Some(ver) = rest.strip_suffix('"')
+            {
+                version = Some(ver.to_string());
+            } else if let Some(rest) = trimmed.strip_prefix("source = \"git+")
+                && let Some(tag_part) = rest.split("?tag=").nth(1)
+                && let Some(tag) = tag_part.split('#').next()
+            {
+                return Some(tag.to_string());
+            }
         }
     }
-    None
+    version
 }

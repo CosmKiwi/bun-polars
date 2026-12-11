@@ -23,3 +23,11 @@ Thumbs.db
 tmp/
 .env
 .env.*
+
+# Benchmarks (isolated local data & envs)
+benchmarks/data/
+benchmarks/results/
+benchmarks/.venv/
+benchmarks/node_modules/
+benchmarks/bun.lock
+benchmarks/uv.lock

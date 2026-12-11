@@ -1,0 +1,16 @@
+{
+  "name": "bun-polars-benchmarks",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "uv run --project . python generate-data.py",
+    "bench": "bun run.ts",
+    "bench:sql": "bun suites/01-sql-parquet.ts",
+    "bench:boundary": "bun suites/02-boundary-ffi.ts",
+    "bench:spatial": "bun suites/03-spatial-graph.ts",
+    "bench:python": "uv run --project . python suites/baseline.py"
+  },
+  "dependencies": {
+    "nodejs-polars": "latest"
+  }
+}

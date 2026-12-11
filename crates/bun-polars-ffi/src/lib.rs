@@ -1,5 +1,8 @@
 //! `bun:ffi` C-ABI entrypoints for `@cosmkiwi/bun-polars`.
 
+#[global_allocator]
+static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 pub mod abi;
 pub mod export;
 pub mod polars_compat;
@@ -283,11 +286,7 @@ pub unsafe extern "C" fn bp_df_append_typed_col(
             None
         };
         let series = export::series_from_typed_bytes(name, dtype_tag, raw, elem_len, validity)?;
-        registry::with_df_mut(df_handle, |df| {
-            df.with_column(series.into())
-                .map(|_| ())
-                .map_err(|e| e.to_string())
-        })
+        registry::with_df_mut(df_handle, |df| polars_compat::append_column(df, series))
     })
 }
 
@@ -322,11 +321,7 @@ pub unsafe extern "C" fn bp_df_append_binary_col(
         };
         let series =
             export::series_from_binary_buffers(name, is_utf8 != 0, offsets, data, validity)?;
-        registry::with_df_mut(df_handle, |df| {
-            df.with_column(series.into())
-                .map(|_| ())
-                .map_err(|e| e.to_string())
-        })
+        registry::with_df_mut(df_handle, |df| polars_compat::append_column(df, series))
     })
 }
 
@@ -440,7 +435,9 @@ pub unsafe extern "C" fn bp_df_schema_json(
 #[unsafe(no_mangle)]
 pub extern "C" fn bp_df_slice(df_handle: u64, offset: i64, len: u64) -> u64 {
     abi::ffi_try_handle(|| {
-        let sliced = registry::with_df(df_handle, |df| Ok(df.slice(offset, len as usize)))?;
+        let sliced = registry::with_df(df_handle, |df| {
+            Ok(polars_compat::slice_df(df, offset, len as usize))
+        })?;
         Ok(registry::insert(HandleEntry::DataFrame(sliced)))
     })
 }
