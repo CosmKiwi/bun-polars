@@ -11,7 +11,7 @@
 
 Native Rust **Polars SQL / `LazyFrame`**, **geospatial (`cosmkiwi-spatial-core`)**, and **network connectivity** engine for Bun (`bun:ffi`) and Edge/Browser runtimes (`wasm32`).
 
-See [architecture.md](./architecture.md) for the full design specification.
+See [architecture.md](./architecture.md) for the full design specification and [ROADMAP.md](./ROADMAP.md) for planned future directions.
 
 ## Workspace Layout
 
@@ -40,7 +40,9 @@ import { DataFrame, SpatialIndex, NetworkGraph } from "@cosmkiwi/bun-polars";
 ```
 
 > [!NOTE]
-> **Polars 2.0 defaults (`py-2.2.0`):** `collect()` and SQL queries run on the streaming engine (with automatic spill-to-disk) by default—pass `collect({ engine: "in-memory" })` to opt out. Because streaming `JOIN` and `GROUP BY` do not preserve input row order, add an explicit `ORDER BY` when deterministic ordering is required, and pass typed integer arrays (`Int32Array` / `Uint32Array` / `BigInt64Array`) to `DataFrame.fromColumns()` for integer ID columns.
+> **Polars 2.x defaults (`py-2.2.0`):** `collect()` and SQL queries run on the streaming engine (with partitioned group-bys, spilling joins, and automatic spill-to-disk on lazy scans) by default—pass `collect({ engine: "in-memory" })` to opt out. For memory-constrained hosts or Docker/Kubernetes containers, prefer `LazyFrame.sinkParquet()` over `collect()` for large outputs, set `POLARS_OOC_MEMORY_BUDGET_MB` explicitly below the container/host limit, point `POLARS_TEMP_DIR` to a disk-backed volume (not RAM-backed `tmpfs`), optionally lower `POLARS_MAX_THREADS`, and set `MIMALLOC_PURGE_DELAY=0` on long-lived servers to return freed Rust heap pages promptly. Because streaming `JOIN` and `GROUP BY` do not preserve input row order, add an explicit `ORDER BY` when deterministic ordering is required, and pass typed integer arrays (`Int32Array` / `Uint32Array` / `BigInt64Array`) to `DataFrame.fromColumns()` for integer ID columns.
+>
+> **Security:** `LazyFrame.sql()` / `DataFrame.sql()` execute Polars `SQLContext` with file-reading table functions (`read_parquet`, `read_csv`, `read_ndjson`, `read_ipc`) enabled—do not pass untrusted user or LLM-generated SQL without sandboxing or blocking file-reading table functions.
 
 ## Benchmarks (TPC-H SF1 & WKB Spatial)
 

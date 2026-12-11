@@ -276,7 +276,7 @@ export class DataFrame extends NativeHandle {
     return this.handle;
   }
 
-  static scanParquet(path: string): LazyFrame {
+  static scanParquet(path: string | readonly string[]): LazyFrame {
     return LazyFrame.scanParquet(path);
   }
 
@@ -287,6 +287,10 @@ export class DataFrame extends NativeHandle {
   /**
    * Executes a standalone Polars SQL query (e.g. `SELECT * FROM read_parquet('...')`
    * or against named tables) and returns the materialized `DataFrame`.
+   *
+   * Security: Polars `SQLContext` resolves file-reading table functions (`read_parquet`,
+   * `read_csv`, `read_ndjson`, `read_ipc`) against local paths and URLs. Do not pass
+   * untrusted user or LLM-generated SQL without sandboxing or blocking file table functions.
    */
   static sql(query: string, tables?: Record<string, DataFrame | LazyFrame>): DataFrame {
     using lf = LazyFrame.sql(query, tables);
@@ -410,6 +414,10 @@ export class DataFrame extends NativeHandle {
    *
    * Note: Under Polars 2.0's default streaming engine, `JOIN` and `GROUP BY` do not
    * guarantee input row order — add an explicit `ORDER BY` when deterministic ordering is required.
+   *
+   * Security: Polars `SQLContext` resolves file-reading table functions (`read_parquet`,
+   * `read_csv`, `read_ndjson`, `read_ipc`) against local paths and URLs. Do not pass
+   * untrusted user or LLM-generated SQL without sandboxing or blocking file table functions.
    */
   sql(query: string, tables?: Record<string, DataFrame | LazyFrame>): DataFrame {
     const lib = getNativeLib();

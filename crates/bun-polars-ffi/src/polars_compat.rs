@@ -76,6 +76,15 @@ pub fn scan_parquet(path: &str) -> Result<LazyFrame, String> {
         .map_err(|e| e.to_string())
 }
 
+pub fn scan_parquet_files(paths: &[String]) -> Result<LazyFrame, String> {
+    if paths.is_empty() {
+        return Err("scanParquet requires at least one path".to_string());
+    }
+    let pl_paths = paths.iter().map(|p| PlRefPath::new(p.as_str())).collect();
+    LazyFrame::scan_parquet_sources(ScanSources::Paths(pl_paths), ScanArgsParquet::default())
+        .map_err(|e| e.to_string())
+}
+
 pub fn read_parquet(path: &str, opts: &ReadParquetOpts) -> Result<DataFrame, String> {
     let file = File::open(path).map_err(|e| format!("failed to open parquet '{path}': {e}"))?;
     let mut reader = ParquetReader::new(file);

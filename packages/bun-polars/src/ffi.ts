@@ -76,6 +76,10 @@ const FFI_SYMBOLS = {
     args: [FFIType.ptr, FFIType.u64],
     returns: FFIType.u64,
   },
+  bp_scan_parquet_files: {
+    args: [FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
   bp_read_parquet: {
     args: [FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64],
     returns: FFIType.u64,

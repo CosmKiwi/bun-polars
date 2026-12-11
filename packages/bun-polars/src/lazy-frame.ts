@@ -34,11 +34,26 @@ export class LazyFrame extends NativeHandle {
     return this.handle;
   }
 
-  static scanParquet(path: string): LazyFrame {
+  /**
+   * Lazily scans a Parquet file, glob pattern, URL, or explicit list of Parquet paths.
+   */
+  static scanParquet(path: string | readonly string[]): LazyFrame {
     const lib = getNativeLib();
-    const pathBytes = encodeUtf8(path);
+    if (Array.isArray(path)) {
+      if (path.length === 0) {
+        throw new Error("LazyFrame.scanParquet requires at least one path");
+      }
+      const pathsBytes = encodeJson(path);
+      const h = lib.symbols.bp_scan_parquet_files(
+        bufPtr(pathsBytes),
+        BigInt(pathsBytes.byteLength),
+      );
+      return new LazyFrame(checkHandle(h, `LazyFrame.scanParquet([${path.length} paths])`));
+    }
+    const singlePath = path as string;
+    const pathBytes = encodeUtf8(singlePath);
     const h = lib.symbols.bp_scan_parquet(bufPtr(pathBytes), BigInt(pathBytes.byteLength));
-    return new LazyFrame(checkHandle(h, `LazyFrame.scanParquet("${path}")`));
+    return new LazyFrame(checkHandle(h, `LazyFrame.scanParquet("${singlePath}")`));
   }
 
   static scanCsv(path: string, opts?: CsvOptions): LazyFrame {
@@ -71,6 +86,10 @@ export class LazyFrame extends NativeHandle {
   /**
    * Executes a standalone Polars SQL query (e.g. `SELECT * FROM read_parquet('...')`
    * or against named tables passed in `tables`) without requiring a `self` frame.
+   *
+   * Security: Polars `SQLContext` resolves file-reading table functions (`read_parquet`,
+   * `read_csv`, `read_ndjson`, `read_ipc`) against local paths and URLs. Do not pass
+   * untrusted user or LLM-generated SQL without sandboxing or blocking file table functions.
    */
   static sql(query: string, tables?: Record<string, DataFrame | LazyFrame>): LazyFrame {
     const lib = getNativeLib();
@@ -99,6 +118,10 @@ export class LazyFrame extends NativeHandle {
    *
    * Note: Under Polars 2.0's default streaming engine, `JOIN` and `GROUP BY` do not
    * guarantee input row order — add an explicit `ORDER BY` when deterministic ordering is required.
+   *
+   * Security: Polars `SQLContext` resolves file-reading table functions (`read_parquet`,
+   * `read_csv`, `read_ndjson`, `read_ipc`) against local paths and URLs. Do not pass
+   * untrusted user or LLM-generated SQL without sandboxing or blocking file table functions.
    */
   sql(query: string, tables?: Record<string, DataFrame | LazyFrame>): LazyFrame {
     const lib = getNativeLib();

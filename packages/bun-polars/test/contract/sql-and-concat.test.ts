@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DataFrame, LazyFrame, liveHandleCount } from "../../src/index";
 
 describe("Polars contract: SQL dialect parity and concat", () => {
-  test("Kea concat_text, unique, filter, and agg via Polars SQL", () => {
+  test("CONCAT_WS, unique, filter, and agg via Polars SQL", () => {
     const baseline = liveHandleCount();
 
     {
@@ -43,7 +43,7 @@ describe("Polars contract: SQL dialect parity and concat", () => {
     expect(liveHandleCount()).toBe(baseline);
   });
 
-  test("Kea lookup LEFT JOIN preserving distinct [NULL] vs [BLANK] sentinel keys", () => {
+  test("lookup LEFT JOIN preserving distinct [NULL] vs [BLANK] sentinel keys", () => {
     const baseline = liveHandleCount();
 
     {
@@ -165,6 +165,88 @@ describe("Polars contract: SQL dialect parity and concat", () => {
           { category: "B", amount: 100, cat_avg: 150 },
           { category: "B", amount: 200, cat_avg: 150 },
         ]);
+      }
+
+      expect(liveHandleCount()).toBe(baseline);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("Polars 2.x multi-file scanParquet and Warehouse SQL (read_parquet list, DATE_TRUNC, generate_series, REGEXP_REPLACE, WITH RECURSIVE)", () => {
+    const baseline = liveHandleCount();
+    const dir = mkdtempSync(join(tmpdir(), "bun-polars-sql2x-"));
+    const pqA = join(dir, "part-a.parquet");
+    const pqB = join(dir, "part-b.parquet");
+
+    try {
+      {
+        using dfA = DataFrame.fromColumns({
+          id: new Int32Array([1, 2]),
+          label: ["zone-01", "zone-02"],
+        });
+        dfA.writeParquet(pqA);
+
+        using dfB = DataFrame.fromColumns({
+          id: new Int32Array([3, 4]),
+          label: ["zone-03", "zone-04"],
+        });
+        dfB.writeParquet(pqB);
+      }
+
+      // 1. Multi-file LazyFrame.scanParquet(string[])
+      {
+        using lf = LazyFrame.scanParquet([pqA, pqB]);
+        using df = lf.collect();
+        expect(df.height).toBe(4);
+      }
+
+      // 2. SQL read_parquet([list]) + REGEXP_REPLACE
+      const urlA = pqA.replace(/\\/g, "/");
+      const urlB = pqB.replace(/\\/g, "/");
+      {
+        using df = DataFrame.sql(`
+          SELECT
+            id,
+            REGEXP_REPLACE(label, '^zone-', 'Z') AS short_label
+          FROM read_parquet(['${urlA}', '${urlB}'])
+          ORDER BY id
+        `);
+        expect(df.rows()).toEqual([
+          { id: 1, short_label: "Z01" },
+          { id: 2, short_label: "Z02" },
+          { id: 3, short_label: "Z03" },
+          { id: 4, short_label: "Z04" },
+        ]);
+      }
+
+      // 3. generate_series + DATE_TRUNC
+      {
+        using df = DataFrame.sql(`
+          SELECT
+            COUNT(*) AS n_hours,
+            MIN(DATE_TRUNC('day', ts)) AS day_start
+          FROM generate_series(
+            TIMESTAMP '2026-01-02 06:00:00',
+            TIMESTAMP '2026-01-02 09:00:00',
+            INTERVAL '1 hour'
+          ) AS t(ts)
+        `);
+        expect(df.height).toBe(1);
+        expect(df.row(0).n_hours).toBe(4);
+      }
+
+      // 4. WITH RECURSIVE
+      {
+        using df = DataFrame.sql(`
+          WITH RECURSIVE seq(n) AS (
+            SELECT 1
+            UNION ALL
+            SELECT n + 1 FROM seq WHERE n < 4
+          )
+          SELECT n FROM seq ORDER BY n
+        `);
+        expect(df.rows().map((r) => Number(r.n))).toEqual([1, 2, 3, 4]);
       }
 
       expect(liveHandleCount()).toBe(baseline);

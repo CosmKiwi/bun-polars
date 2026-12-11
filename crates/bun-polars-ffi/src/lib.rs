@@ -115,6 +115,23 @@ pub unsafe extern "C" fn bp_scan_parquet(path_ptr: *const u8, path_len: usize) -
     })
 }
 
+/// Lazily scans an explicit list of Parquet files (JSON `string[]`) and returns a `LazyFrame`
+/// handle (`0` on error).
+///
+/// # Safety
+/// `paths_json_ptr` must be valid for `paths_json_len` UTF-8 bytes containing a JSON array of paths.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_scan_parquet_files(
+    paths_json_ptr: *const u8,
+    paths_json_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| unsafe {
+        let paths: Vec<String> = abi::read_optional_json(paths_json_ptr, paths_json_len)?;
+        let lf = polars_compat::scan_parquet_files(&paths)?;
+        Ok(registry::insert(HandleEntry::LazyFrame(Box::new(lf))))
+    })
+}
+
 /// Eagerly reads a Parquet file and returns a `DataFrame` handle (`0` on error).
 ///
 /// # Safety
