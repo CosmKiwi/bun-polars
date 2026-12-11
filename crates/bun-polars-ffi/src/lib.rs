@@ -1,5 +1,8 @@
 //! `bun:ffi` C-ABI entrypoints for `@cosmkiwi/bun-polars`.
 
+#[global_allocator]
+static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 pub mod abi;
 pub mod export;
 pub mod polars_compat;

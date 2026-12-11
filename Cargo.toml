@@ -21,6 +21,7 @@ polars = { version = "0.55.2", default-features = false, features = [
     "csv",
     "json",
     "ipc",
+    "cloud",
     "streaming",
     "diagonal_concat",
     "concat_str",
@@ -28,6 +29,7 @@ polars = { version = "0.55.2", default-features = false, features = [
 ] }
 earcutr = "0.4"
 geo = "0.29"
+mimalloc = { version = "0.1", default-features = false }
 parking_lot = "0.12"
 petgraph = "0.6"
 rayon = "1.10"
