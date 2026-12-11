@@ -39,7 +39,12 @@ export interface WriteParquetOptions {
   compressionLevel?: number;
 }
 
+export type CollectEngine = "auto" | "streaming" | "in-memory";
+
 export interface CollectOptions {
+  /** Execution engine (`"auto"` defaults to streaming in Polars 2.0; use `"in-memory"` to opt out). */
+  engine?: CollectEngine;
+  /** Shorthand for `engine: "streaming"`. */
   streaming?: boolean;
 }
 
@@ -121,6 +126,8 @@ export interface AllocateLineOptions {
   mode?: "weights" | "clipped";
   boundaryMode?: "split" | "first" | "allow_overlap";
   includeUnallocated?: boolean;
+  /** Preserve parent DataFrame columns on output rows (defaults to `true` for `"clipped"`, `false` for `"weights"`). */
+  preserveParentColumns?: boolean;
   crsMode?: CrsMode;
 }
 

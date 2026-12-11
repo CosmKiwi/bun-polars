@@ -2,6 +2,7 @@ import {
   bufPtr,
   checkHandle,
   encodeJson,
+  encodeUtf8,
   getNativeLib,
   readOwnedBytes,
   readOwnedString,
@@ -92,11 +93,29 @@ export class NetworkGraph extends NativeHandle {
     return DataFrame.fromHandle(checkHandle(h, "NetworkGraph.accumulateFlow"));
   }
 
-  /** Computes least-cost shortest path via A*, returning `null` if unreachable. */
-  shortestPath(fromNode: number, toNode: number): ShortestPathResult | null {
+  /**
+   * Computes least-cost shortest path via A*, returning `null` if unreachable.
+   * Optionally routes using a custom numeric `costCol` from `df` instead of edge `length_m`.
+   */
+  shortestPath(
+    fromNode: number,
+    toNode: number,
+    cost?: { df: DataFrame; costCol: string },
+  ): ShortestPathResult | null {
     const lib = getNativeLib();
+    const dfHandle = cost ? cost.df.rawHandle : 0n;
+    const costBytes = cost ? encodeUtf8(cost.costCol) : new Uint8Array(0);
     const json = readOwnedString((outPtr, outLen) =>
-      lib.symbols.bp_network_shortest_path(this.handle, fromNode, toNode, outPtr, outLen),
+      lib.symbols.bp_network_shortest_path(
+        this.handle,
+        fromNode,
+        toNode,
+        dfHandle,
+        bufPtr(costBytes),
+        BigInt(costBytes.byteLength),
+        outPtr,
+        outLen,
+      ),
     );
     const parsed = JSON.parse(json) as ShortestPathJson;
     if (!parsed.found) {

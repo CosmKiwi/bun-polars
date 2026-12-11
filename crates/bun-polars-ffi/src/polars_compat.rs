@@ -76,6 +76,15 @@ pub fn scan_parquet(path: &str) -> Result<LazyFrame, String> {
         .map_err(|e| e.to_string())
 }
 
+pub fn scan_parquet_files(paths: &[String]) -> Result<LazyFrame, String> {
+    if paths.is_empty() {
+        return Err("scanParquet requires at least one path".to_string());
+    }
+    let pl_paths = paths.iter().map(|p| PlRefPath::new(p.as_str())).collect();
+    LazyFrame::scan_parquet_sources(ScanSources::Paths(pl_paths), ScanArgsParquet::default())
+        .map_err(|e| e.to_string())
+}
+
 pub fn read_parquet(path: &str, opts: &ReadParquetOpts) -> Result<DataFrame, String> {
     let file = File::open(path).map_err(|e| format!("failed to open parquet '{path}': {e}"))?;
     let mut reader = ParquetReader::new(file);
@@ -190,11 +199,19 @@ pub fn sink_parquet(lf: LazyFrame, path: &str, opts: &WriteParquetOpts) -> Resul
         .map_err(|e| e.to_string())
 }
 
-pub fn collect_lazy(lf: LazyFrame, streaming: bool) -> Result<DataFrame, String> {
-    if streaming {
-        lf.with_streaming(true).collect().map_err(|e| e.to_string())
-    } else {
-        lf.collect().map_err(|e| e.to_string())
+/// Materializes a `LazyFrame` using the requested engine tag:
+/// `0` = Auto (Polars 2.0 default: streaming), `1` = Streaming, `2` = In-Memory.
+pub fn collect_lazy(lf: LazyFrame, engine_tag: u8) -> Result<DataFrame, String> {
+    match engine_tag {
+        0 => lf.collect().map_err(|e| e.to_string()),
+        1 => lf.with_streaming(true).collect().map_err(|e| e.to_string()),
+        2 => lf
+            .with_streaming(false)
+            .collect()
+            .map_err(|e| e.to_string()),
+        other => Err(format!(
+            "unsupported collect engine tag: {other} (expected 0=auto, 1=streaming, 2=in-memory)"
+        )),
     }
 }
 
@@ -219,13 +236,19 @@ pub fn concat_dfs(dfs: Vec<DataFrame>, diagonal: bool) -> Result<DataFrame, Stri
         .map_err(|e| e.to_string())
 }
 
+pub fn explain_lazy(lf: &LazyFrame, optimized: bool) -> Result<String, String> {
+    lf.explain(optimized).map_err(|e| e.to_string())
+}
+
 pub fn sql_execute(
-    self_lf: LazyFrame,
+    self_lf: Option<LazyFrame>,
     named_tables: Vec<(String, LazyFrame)>,
     query: &str,
 ) -> Result<LazyFrame, String> {
     let mut ctx = SQLContext::new();
-    ctx.register("self", self_lf);
+    if let Some(lf) = self_lf {
+        ctx.register("self", lf);
+    }
     for (name, lf) in named_tables {
         ctx.register(&name, lf);
     }

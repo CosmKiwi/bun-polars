@@ -176,7 +176,11 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         shell: bash
         run: |
+          VER="${{ needs.resolve-version.outputs.version }}"
           PUBLISH_FLAGS="--access public"
+          if [[ "$VER" == *-* ]]; then
+            PUBLISH_FLAGS="$PUBLISH_FLAGS --tag next"
+          fi
           if [ "${{ needs.resolve-version.outputs.dry_run }}" = "true" ]; then
             PUBLISH_FLAGS="$PUBLISH_FLAGS --dry-run"
           else
@@ -184,7 +188,7 @@ jobs:
           fi
 
           for dir in release-artifacts/*; do
-            echo "Publishing $dir ..."
+            echo "Publishing $dir ($PUBLISH_FLAGS) ..."
             (cd "$dir" && npm publish $PUBLISH_FLAGS)
           done
 
@@ -193,11 +197,15 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         shell: bash
         run: |
+          VER="${{ needs.resolve-version.outputs.version }}"
           bun scripts/pack-platform-pkg.ts \
             --mode sync-main \
-            --version ${{ needs.resolve-version.outputs.version }}
+            --version "$VER"
 
           PUBLISH_FLAGS="--access public"
+          if [[ "$VER" == *-* ]]; then
+            PUBLISH_FLAGS="$PUBLISH_FLAGS --tag next"
+          fi
           if [ "${{ needs.resolve-version.outputs.dry_run }}" = "true" ]; then
             PUBLISH_FLAGS="$PUBLISH_FLAGS --dry-run"
           else

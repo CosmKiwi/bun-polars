@@ -115,6 +115,23 @@ pub unsafe extern "C" fn bp_scan_parquet(path_ptr: *const u8, path_len: usize) -
     })
 }
 
+/// Lazily scans an explicit list of Parquet files (JSON `string[]`) and returns a `LazyFrame`
+/// handle (`0` on error).
+///
+/// # Safety
+/// `paths_json_ptr` must be valid for `paths_json_len` UTF-8 bytes containing a JSON array of paths.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_scan_parquet_files(
+    paths_json_ptr: *const u8,
+    paths_json_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| unsafe {
+        let paths: Vec<String> = abi::read_optional_json(paths_json_ptr, paths_json_len)?;
+        let lf = polars_compat::scan_parquet_files(&paths)?;
+        Ok(registry::insert(HandleEntry::LazyFrame(Box::new(lf))))
+    })
+}
+
 /// Eagerly reads a Parquet file and returns a `DataFrame` handle (`0` on error).
 ///
 /// # Safety
@@ -329,13 +346,31 @@ pub unsafe extern "C" fn bp_df_append_binary_col(
 // Execution, Concatenation, Metadata & Inspection
 // ---------------------------------------------------------------------------
 
-/// Materializes a `LazyFrame` into a `DataFrame` handle.
+/// Materializes a `LazyFrame` into a `DataFrame` handle (`engine_tag`: `0`=auto, `1`=streaming, `2`=in-memory).
 #[unsafe(no_mangle)]
-pub extern "C" fn bp_lf_collect(lf_handle: u64, streaming: u8) -> u64 {
+pub extern "C" fn bp_lf_collect(lf_handle: u64, engine_tag: u8) -> u64 {
     abi::ffi_try_handle(|| {
         let lf = registry::clone_as_lazy(lf_handle)?;
-        let df = polars_compat::collect_lazy(lf, streaming != 0)?;
+        let df = polars_compat::collect_lazy(lf, engine_tag)?;
         Ok(registry::insert(HandleEntry::DataFrame(df)))
+    })
+}
+
+/// Writes the logical query plan (`explain`) of a `LazyFrame` to `(out_ptr, out_len)`.
+///
+/// # Safety
+/// `out_ptr` and `out_len` must be valid, non-null writable pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_lf_explain(
+    lf_handle: u64,
+    optimized: u8,
+    out_ptr: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    abi::ffi_try(|| unsafe {
+        let lf = registry::clone_as_lazy(lf_handle)?;
+        let plan = polars_compat::explain_lazy(&lf, optimized != 0)?;
+        abi::write_owned_bytes(plan.into_bytes(), out_ptr, out_len)
     })
 }
 
@@ -490,7 +525,11 @@ pub unsafe extern "C" fn bp_sql_execute(
         let query = abi::read_str(query_ptr, query_len)?;
         let table_refs: Vec<NamedTableRef> = abi::read_optional_json(tables_ptr, tables_len)?;
 
-        let self_lf = registry::clone_as_lazy(self_handle)?;
+        let self_lf = if self_handle != 0 {
+            Some(registry::clone_as_lazy(self_handle)?)
+        } else {
+            None
+        };
         let mut named = Vec::with_capacity(table_refs.len());
         for t in table_refs {
             let h: u64 = t.handle.parse().map_err(|_| {
@@ -906,7 +945,8 @@ pub unsafe extern "C" fn bp_network_accumulate_flow(
     })
 }
 
-/// Computes least-cost shortest path via A* and writes JSON result to `(out_ptr, out_len)`.
+/// Computes least-cost shortest path via A* (with optional custom `cost_col` on `df_handle`)
+/// and writes JSON result to `(out_ptr, out_len)`.
 ///
 /// # Safety
 /// `out_ptr` and `out_len` must be valid, non-null writable pointers.
@@ -915,14 +955,22 @@ pub unsafe extern "C" fn bp_network_shortest_path(
     net_handle: u64,
     from_node: u32,
     to_node: u32,
+    df_handle: u64,
+    cost_col_ptr: *const u8,
+    cost_col_len: usize,
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
     abi::ffi_try(|| unsafe {
+        let cost_df = if df_handle != 0 && cost_col_len > 0 {
+            let col = abi::read_str(cost_col_ptr, cost_col_len)?;
+            Some((registry::clone_df(df_handle)?, col.to_string()))
+        } else {
+            None
+        };
         let res = registry::with_network(net_handle, |net| {
-            Ok(spatial_bridge::ShortestPathJson::from(
-                net.shortest_path(from_node, to_node),
-            ))
+            let src = cost_df.as_ref().map(|(df, col)| (df, col.as_str()));
+            spatial_bridge::network_shortest_path(net, from_node, to_node, src)
         })?;
         let json = serde_json::to_vec(&res).map_err(|e| e.to_string())?;
         abi::write_owned_bytes(json, out_ptr, out_len)

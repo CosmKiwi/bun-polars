@@ -12,10 +12,13 @@
     "test:ts": "bun test packages/bun-polars/test",
     "test:contract": "bun test packages/bun-polars/test/contract",
     "typecheck": "bunx tsc --noEmit",
+    "docs:ts": "bunx typedoc",
+    "docs:rust": "cargo doc --no-deps --workspace",
     "check:polars": "bun scripts/check-polars-update.ts"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
-    "typescript": "^7.0.2"
+    "typedoc": "^0.28.20",
+    "typescript": "^5.9.0"
   }
 }

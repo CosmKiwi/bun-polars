@@ -7,10 +7,11 @@
 use cosmkiwi_spatial_core::clipping::{
     AllocateOpts, AllocationMode, BoundaryMode, allocate_lines_to_polygons, clip_to_bounds,
 };
-use cosmkiwi_spatial_core::length::{CrsMode, batch_geometry_length_wkb};
+use cosmkiwi_spatial_core::length::{CrsMode, batch_geometry_length_wkb, coords_length};
 use cosmkiwi_spatial_core::network::{
     CycleHandling, NetworkGraph, ShortestPathResult, TraceDirection, TraceOpts,
 };
+use cosmkiwi_spatial_core::par;
 use cosmkiwi_spatial_core::spatial_index::{MatchStrategy, SpatialIndex};
 use cosmkiwi_spatial_core::triangulate::{TriangulationResult, triangulate_polygons_wkb};
 use polars::prelude::*;
@@ -181,8 +182,37 @@ pub fn df_geometry_length(
         .map_err(|e| e.to_string())?
         .as_materialized_series()
         .rechunk();
-    let wkbs = extract_wkb_slices(&geom_series)?;
-    let lengths = batch_geometry_length_wkb(&wkbs, crs)?;
+
+    let lengths: Vec<Option<f64>> = match geom_series.dtype() {
+        DataType::Binary => {
+            let wkbs = extract_wkb_slices(&geom_series)?;
+            batch_geometry_length_wkb(&wkbs, crs)?
+        }
+        DataType::List(_) => {
+            let cast_list = geom_series
+                .cast(&DataType::List(Box::new(DataType::Float64)))
+                .map_err(|e| {
+                    format!("failed to cast List column '{geom_col}' to List(Float64): {e}")
+                })?
+                .rechunk();
+            let list_ca = cast_list.list().map_err(|e| e.to_string())?;
+            let rows: Vec<Option<Vec<f64>>> = (0..list_ca.len())
+                .map(|i| {
+                    list_ca.get_as_series(i).map(|s| {
+                        s.f64()
+                            .map(|ca| ca.into_no_null_iter().collect::<Vec<f64>>())
+                            .unwrap_or_default()
+                    })
+                })
+                .collect();
+            par::map_slice(&rows, |opt| opt.as_deref().map(|xy| coords_length(xy, crs)))
+        }
+        other => {
+            return Err(format!(
+                "geometryLength expects Binary (WKB) or List(Float64) column, got '{geom_col}' of dtype {other}"
+            ));
+        }
+    };
 
     let mut out = df.clone();
     let series = Series::new(target_col.into(), lengths);
@@ -200,6 +230,8 @@ pub struct AllocateLinesRequest {
     pub boundary_mode: Option<String>,
     #[serde(default)]
     pub include_unallocated: Option<bool>,
+    #[serde(default)]
+    pub preserve_parent_columns: Option<bool>,
     #[serde(default)]
     pub crs_mode: Option<String>,
 }
@@ -224,6 +256,9 @@ pub fn df_allocate_lines(
             None => CrsMode::Geographic,
         },
     };
+    let preserve_parent = req
+        .preserve_parent_columns
+        .unwrap_or(opts.mode == AllocationMode::Clipped);
 
     let geom_series = df
         .column(&req.geom_col)
@@ -253,19 +288,34 @@ pub fn df_allocate_lines(
         }
     }
 
+    let len_col_name = if opts.mode == AllocationMode::Clipped {
+        "clipped_length_m"
+    } else {
+        "allocated_m"
+    };
+
+    if preserve_parent {
+        let idx_ca = IdxCa::from_vec("row_idx".into(), row_idx.clone());
+        let mut out = df.take(&idx_ca).map_err(|e| e.to_string())?;
+        out.with_column(Series::new("row_idx".into(), row_idx).into())
+            .map_err(|e| e.to_string())?;
+        out.with_column(Series::new("poly_id".into(), poly_id).into())
+            .map_err(|e| e.to_string())?;
+        out.with_column(Series::new(len_col_name.into(), allocated_m).into())
+            .map_err(|e| e.to_string())?;
+        out.with_column(Series::new("share".into(), share).into())
+            .map_err(|e| e.to_string())?;
+        if let Some(cg) = clipped_geom {
+            out.with_column(Series::new("clipped_geom".into(), cg).into())
+                .map_err(|e| e.to_string())?;
+        }
+        return Ok(out);
+    }
+
     let mut cols: Vec<Column> = vec![
         Series::new("row_idx".into(), row_idx).into(),
         Series::new("poly_id".into(), poly_id).into(),
-        Series::new(
-            if opts.mode == AllocationMode::Clipped {
-                "clipped_length_m"
-            } else {
-                "allocated_m"
-            }
-            .into(),
-            allocated_m,
-        )
-        .into(),
+        Series::new(len_col_name.into(), allocated_m).into(),
         Series::new("share".into(), share).into(),
     ];
 
@@ -464,6 +514,19 @@ pub fn network_accumulate_flow_df(
         Series::new("upstream_edge_count".into(), flow.upstream_edge_count).into(),
     ];
     DataFrame::new_infer_height(cols).map_err(|e| e.to_string())
+}
+
+pub fn network_shortest_path(
+    net: &NetworkGraph,
+    from_node: u32,
+    to_node: u32,
+    cost_source: Option<(&DataFrame, &str)>,
+) -> Result<ShortestPathJson, String> {
+    let custom_costs = cost_source
+        .map(|(df, col)| extract_f64_vec(df, col).map(|(vals, _)| vals))
+        .transpose()?;
+    let res = net.shortest_path_with_costs(from_node, to_node, custom_costs.as_deref())?;
+    Ok(ShortestPathJson::from(res))
 }
 
 #[derive(Debug, Serialize)]

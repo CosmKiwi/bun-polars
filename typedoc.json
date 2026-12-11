@@ -1,0 +1,17 @@
+{
+  "$schema": "https://typedoc.org/schema.json",
+  "name": "@cosmkiwi/bun-polars",
+  "entryPoints": ["packages/bun-polars/src/index.ts"],
+  "tsconfig": "tsconfig.json",
+  "out": "docs-site",
+  "readme": "README.md",
+  "includeVersion": true,
+  "excludePrivate": true,
+  "excludeProtected": true,
+  "excludeInternal": true,
+  "navigationLinks": {
+    "Rust Docs (spatial-core)": "./rust/cosmkiwi_spatial_core/index.html",
+    "Rust Docs (FFI)": "./rust/bun_polars_ffi/index.html",
+    "GitHub": "https://github.com/CosmKiwi/bun-polars"
+  }
+}

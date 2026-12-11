@@ -76,6 +76,10 @@ const FFI_SYMBOLS = {
     args: [FFIType.ptr, FFIType.u64],
     returns: FFIType.u64,
   },
+  bp_scan_parquet_files: {
+    args: [FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
   bp_read_parquet: {
     args: [FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64],
     returns: FFIType.u64,
@@ -146,6 +150,10 @@ const FFI_SYMBOLS = {
   bp_lf_collect: {
     args: [FFIType.u64, FFIType.u8],
     returns: FFIType.u64,
+  },
+  bp_lf_explain: {
+    args: [FFIType.u64, FFIType.u8, FFIType.ptr, FFIType.ptr],
+    returns: FFIType.i32,
   },
   bp_df_lazy: {
     args: [FFIType.u64],
@@ -320,7 +328,16 @@ const FFI_SYMBOLS = {
     returns: FFIType.u64,
   },
   bp_network_shortest_path: {
-    args: [FFIType.u64, FFIType.u32, FFIType.u32, FFIType.ptr, FFIType.ptr],
+    args: [
+      FFIType.u64,
+      FFIType.u32,
+      FFIType.u32,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.ptr,
+    ],
     returns: FFIType.i32,
   },
   bp_network_to_csr: {

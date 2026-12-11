@@ -33,6 +33,7 @@ describe("Spatial engine: line allocation, bounds clipping, and earcut triangula
       using idx = SpatialIndex.fromDataFrame(polys, { idCol: "poly_id", geomCol: "geom" });
 
       using lines = DataFrame.fromColumns({
+        asset_id: ["PIPE_1", "PIPE_2"],
         geom: [
           // Wholly inside A (fast path)
           wkbLineString([
@@ -69,8 +70,12 @@ describe("Spatial engine: line allocation, bounds clipping, and earcut triangula
         includeUnallocated: true,
         crsMode: "projected",
       });
+      // Non-destructive clipped mode preserves untouched parent columns (`asset_id`, `geom`)
+      expect(clipped.columns).toContain("asset_id");
+      expect(clipped.columns).toContain("geom");
       expect(clipped.columns).toContain("clipped_geom");
       expect(clipped.schema.clipped_geom).toBe("Binary");
+      expect(clipped.row(0).asset_id).toBe("PIPE_1");
     }
 
     expect(liveHandleCount()).toBe(baseline);

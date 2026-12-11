@@ -86,14 +86,7 @@ impl WasmSpatialIndex {
     /// Single point-in-polygon lookup returning the matched polygon ID or `undefined`.
     #[wasm_bindgen(js_name = lookupPoint)]
     pub fn lookup_point(&self, x: f64, y: f64) -> Option<String> {
-        self.inner
-            .lookup_point(
-                cosmkiwi_spatial_core::wkb_io::parse_wkb(&point_wkb(x, y))
-                    .ok()?
-                    .try_into()
-                    .ok()?,
-            )
-            .map(str::to_string)
+        self.inner.lookup_xy(x, y).map(str::to_string)
     }
 
     /// Batch point-in-polygon lookup over flat `Float64Array` coordinate slices.
@@ -103,15 +96,6 @@ impl WasmSpatialIndex {
         let matched = self.inner.query_points(xs, ys, None).map_err(to_js_err)?;
         serde_json::to_string(&matched).map_err(|e| to_js_err(e.to_string()))
     }
-}
-
-fn point_wkb(x: f64, y: f64) -> [u8; 21] {
-    let mut buf = [0u8; 21];
-    buf[0] = 1;
-    buf[1..5].copy_from_slice(&1u32.to_le_bytes());
-    buf[5..13].copy_from_slice(&x.to_le_bytes());
-    buf[13..21].copy_from_slice(&y.to_le_bytes());
-    buf
 }
 
 // ---------------------------------------------------------------------------
