@@ -61,12 +61,12 @@ jobs:
             os: linux
             cpu: arm64
             lib: libbun_polars_ffi.so
-          - runner: macos-14
+          - runner: macos-latest
             target: aarch64-apple-darwin
             os: darwin
             cpu: arm64
             lib: libbun_polars_ffi.dylib
-          - runner: macos-14
+          - runner: macos-latest
             target: x86_64-apple-darwin
             os: darwin
             cpu: x64
