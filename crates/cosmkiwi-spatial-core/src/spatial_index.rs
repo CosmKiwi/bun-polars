@@ -174,6 +174,15 @@ impl SpatialIndex {
         None
     }
 
+    /// Finds the first polygon containing `(x, y)`.
+    #[inline]
+    pub fn lookup_xy(&self, x: f64, y: f64) -> Option<&str> {
+        if !x.is_finite() || !y.is_finite() {
+            return None;
+        }
+        self.lookup_point(Point::new(x, y))
+    }
+
     /// Parallel point-in-polygon lookup over `(xs, ys)` slices.
     pub fn query_points(
         &self,

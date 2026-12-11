@@ -906,7 +906,8 @@ pub unsafe extern "C" fn bp_network_accumulate_flow(
     })
 }
 
-/// Computes least-cost shortest path via A* and writes JSON result to `(out_ptr, out_len)`.
+/// Computes least-cost shortest path via A* (with optional custom `cost_col` on `df_handle`)
+/// and writes JSON result to `(out_ptr, out_len)`.
 ///
 /// # Safety
 /// `out_ptr` and `out_len` must be valid, non-null writable pointers.
@@ -915,14 +916,22 @@ pub unsafe extern "C" fn bp_network_shortest_path(
     net_handle: u64,
     from_node: u32,
     to_node: u32,
+    df_handle: u64,
+    cost_col_ptr: *const u8,
+    cost_col_len: usize,
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
     abi::ffi_try(|| unsafe {
+        let cost_df = if df_handle != 0 && cost_col_len > 0 {
+            let col = abi::read_str(cost_col_ptr, cost_col_len)?;
+            Some((registry::clone_df(df_handle)?, col.to_string()))
+        } else {
+            None
+        };
         let res = registry::with_network(net_handle, |net| {
-            Ok(spatial_bridge::ShortestPathJson::from(
-                net.shortest_path(from_node, to_node),
-            ))
+            let src = cost_df.as_ref().map(|(df, col)| (df, col.as_str()));
+            spatial_bridge::network_shortest_path(net, from_node, to_node, src)
         })?;
         let json = serde_json::to_vec(&res).map_err(|e| e.to_string())?;
         abi::write_owned_bytes(json, out_ptr, out_len)

@@ -61,6 +61,39 @@ describe("Spatial engine: NetworkGraph connectivity, tracing, flow, A*, and CSR"
     expect(liveHandleCount()).toBe(baseline);
   });
 
+  test("shortestPath supports custom costCol overriding edge length_m", () => {
+    const baseline = liveHandleCount();
+
+    {
+      // Two routes from 0 -> 2:
+      // Direct edge 0->2: short length (10m) but high custom cost (100)
+      // Via node 1 (0->1->2): longer length (20m + 20m) but low custom cost (2 + 3 = 5)
+      using edges = DataFrame.fromColumns({
+        from_node: new Uint32Array([0, 0, 1]),
+        to_node: new Uint32Array([2, 1, 2]),
+        length_m: [10.0, 20.0, 20.0],
+        impedance: [100.0, 2.0, 3.0],
+      });
+
+      using net = NetworkGraph.fromEdges(edges, {
+        fromCol: "from_node",
+        toCol: "to_node",
+        lengthCol: "length_m",
+        directed: true,
+      });
+
+      const byLen = net.shortestPath(0, 2);
+      expect(byLen!.nodeIds).toEqual([0, 2]);
+      expect(byLen!.totalCost).toBeCloseTo(10.0, 6);
+
+      const byCost = net.shortestPath(0, 2, { df: edges, costCol: "impedance" });
+      expect(byCost!.nodeIds).toEqual([0, 1, 2]);
+      expect(byCost!.totalCost).toBeCloseTo(5.0, 6);
+    }
+
+    expect(liveHandleCount()).toBe(baseline);
+  });
+
   test("spatial snapping clusters LineString endpoints into connected components", () => {
     const baseline = liveHandleCount();
 

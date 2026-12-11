@@ -121,6 +121,8 @@ export interface AllocateLineOptions {
   mode?: "weights" | "clipped";
   boundaryMode?: "split" | "first" | "allow_overlap";
   includeUnallocated?: boolean;
+  /** Preserve parent DataFrame columns on output rows (defaults to `true` for `"clipped"`, `false` for `"weights"`). */
+  preserveParentColumns?: boolean;
   crsMode?: CrsMode;
 }
 

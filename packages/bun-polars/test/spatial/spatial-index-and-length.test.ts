@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DataFrame, SpatialIndex, liveHandleCount } from "../../src/index";
 import { wkbLineString, wkbPoint, wkbPolygon } from "./wkb-helper";
 
@@ -87,5 +90,65 @@ describe("Spatial engine: SpatialIndex and geometryLength", () => {
     }
 
     expect(liveHandleCount()).toBe(baseline);
+  });
+
+  test("geometryLength supports List(Float64) coordinate slices and reports List(Float64) schema", () => {
+    const baseline = liveHandleCount();
+
+    {
+      const ndjson = [
+        JSON.stringify({ id: 1, coords: [0.5, 0.0, 3.5, 4.0] }),
+        JSON.stringify({ id: 2, coords: [0.0, 0.0, 1.5, 0.0] }),
+        JSON.stringify({ id: 3, coords: null }),
+      ].join("\n");
+
+      using df = DataFrame.readNdjson(ndjson);
+      expect(df.schema.coords).toBe("List(Float64)");
+
+      using withLen = df.geometryLength("coords", "len_m", { crsMode: "projected" });
+      const vals = withLen.getColumn("len_m").toTypedArray();
+      expect((vals.data as Float64Array)[0]).toBeCloseTo(5.0, 6);
+      expect((vals.data as Float64Array)[1]).toBeCloseTo(1.5, 6);
+      expect(vals.validity![2]).toBe(0);
+    }
+
+    expect(liveHandleCount()).toBe(baseline);
+  });
+
+  test("SpatialIndex.fromParquetCached reuses index and releases cleanly on clearCache()", () => {
+    const baseline = liveHandleCount();
+    const dir = mkdtempSync(join(tmpdir(), "bun-polars-idx-"));
+    const pqPath = join(dir, "zones.parquet");
+
+    try {
+      {
+        using zones = DataFrame.fromColumns({
+          zone_id: ["Z1"],
+          geom: [
+            wkbPolygon([
+              [
+                [0, 0],
+                [10, 0],
+                [10, 10],
+                [0, 10],
+                [0, 0],
+              ],
+            ]),
+          ],
+        });
+        zones.writeParquet(pqPath);
+      }
+
+      const idx1 = SpatialIndex.fromParquetCached(pqPath, { idCol: "zone_id", geomCol: "geom" });
+      const idx2 = SpatialIndex.fromParquetCached(pqPath, { idCol: "zone_id", geomCol: "geom" });
+      expect(idx1).toBe(idx2);
+      expect(liveHandleCount()).toBe(baseline + 1);
+
+      SpatialIndex.clearCache();
+      expect(liveHandleCount()).toBe(baseline);
+    } finally {
+      SpatialIndex.clearCache();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

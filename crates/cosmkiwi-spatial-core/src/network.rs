@@ -496,8 +496,29 @@ impl NetworkGraph {
 
     /// Computes least-cost path between `from_node` and `to_node` over open edges using `petgraph::algo::astar`.
     pub fn shortest_path(&self, from_node: u32, to_node: u32) -> Option<ShortestPathResult> {
+        self.shortest_path_with_costs(from_node, to_node, None)
+            .ok()
+            .flatten()
+    }
+
+    /// Computes least-cost path using optional per-edge custom costs (falling back to `length_m`).
+    pub fn shortest_path_with_costs(
+        &self,
+        from_node: u32,
+        to_node: u32,
+        custom_costs: Option<&[f64]>,
+    ) -> Result<Option<ShortestPathResult>, String> {
+        if let Some(costs) = custom_costs
+            && costs.len() != self.edges.len()
+        {
+            return Err(format!(
+                "custom cost length ({}) != edge count ({})",
+                costs.len(),
+                self.edges.len()
+            ));
+        }
         if from_node >= self.num_nodes || to_node >= self.num_nodes {
-            return None;
+            return Ok(None);
         }
         let mut g =
             DiGraph::<u32, (usize, f64)>::with_capacity(self.num_nodes as usize, self.edges.len());
@@ -507,23 +528,19 @@ impl NetworkGraph {
             if !e.is_open {
                 continue;
             }
-            g.add_edge(
-                nodes[e.from as usize],
-                nodes[e.to as usize],
-                (ei, e.length_m),
-            );
+            let weight = custom_costs.map_or(e.length_m, |c| c[ei].max(0.0));
+            g.add_edge(nodes[e.from as usize], nodes[e.to as usize], (ei, weight));
             if !self.directed {
-                g.add_edge(
-                    nodes[e.to as usize],
-                    nodes[e.from as usize],
-                    (ei, e.length_m),
-                );
+                g.add_edge(nodes[e.to as usize], nodes[e.from as usize], (ei, weight));
             }
         }
 
         let start = nodes[from_node as usize];
         let goal = nodes[to_node as usize];
-        let (total_cost, path) = astar(&g, start, |n| n == goal, |e| e.weight().1, |_| 0.0)?;
+        let Some((total_cost, path)) = astar(&g, start, |n| n == goal, |e| e.weight().1, |_| 0.0)
+        else {
+            return Ok(None);
+        };
 
         let node_ids: Vec<u32> = path.iter().map(|&n| g[n]).collect();
         let mut edge_indices = Vec::with_capacity(path.len().saturating_sub(1));
@@ -533,11 +550,11 @@ impl NetworkGraph {
             }
         }
 
-        Some(ShortestPathResult {
+        Ok(Some(ShortestPathResult {
             node_ids,
             edge_indices,
             total_cost,
-        })
+        }))
     }
 
     /// Serializes the network graph into a compact binary CSR `.graph.bin` artifact
