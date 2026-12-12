@@ -13,9 +13,11 @@
 > [!WARNING]
 > **Experimental / Early Preview (`0.x`):** APIs may change before `1.0`. This is an independent community project and is not affiliated with or endorsed by Polars BV or Bun/Oven.
 
-Native Rust **Polars SQL / `LazyFrame`**, **geospatial (`cosmkiwi-spatial-core`)**, and **network connectivity** engine for Bun (`bun:ffi`) and Edge/Browser runtimes (`wasm32`).
+A native **columnar analytics, geospatial allocation, and network computation engine** for TypeScript—powered by Rust, Polars (`py-2.2.0`), Apache Arrow, and a portable spatial core (`cosmkiwi-spatial-core`) compiling to both Bun (`bun:ffi`) and Edge/Browser runtimes (`wasm32`).
 
-See [ARCHITECTURE.md](https://github.com/CosmKiwi/bun-polars/blob/main/ARCHITECTURE.md) for the full design specification and [ROADMAP.md](https://github.com/CosmKiwi/bun-polars/blob/main/ROADMAP.md) for planned future directions.
+Run analytical SQL, process large geospatial datasets, apportion linear features across polygon boundaries, trace network connectivity, and extract packed `TypedArray` / binary buffers **without materializing millions of JavaScript row objects**.
+
+See [ARCHITECTURE.md](https://github.com/CosmKiwi/bun-polars/blob/main/ARCHITECTURE.md) for the full design specification and [ROADMAP.md](https://github.com/CosmKiwi/bun-polars/blob/main/ROADMAP.md) for planned hardening and feature work.
 
 ## Workspace Layout
 
@@ -37,16 +39,16 @@ import { DataFrame, SpatialIndex, NetworkGraph } from "@cosmkiwi/bun-polars";
   );
   using df = filtered.collect();
 
-  // Zero-copy typed array extraction
+  // Bulk columnar TypedArray extraction (single memcpy, zero row-object materialization)
   const { data, validity } = df.getColumn("length_m").toTypedArray();
   console.log(df.height, data.length, validity?.length);
 }
 ```
 
 > [!NOTE]
-> **Polars 2.x defaults (`py-2.2.0`):** `collect()` and SQL queries run on the streaming engine (with partitioned group-bys, spilling joins, and automatic spill-to-disk on lazy scans) by default—pass `collect({ engine: "in-memory" })` to opt out. For memory-constrained hosts or Docker/Kubernetes containers, prefer `LazyFrame.sinkParquet()` over `collect()` for large outputs, set `POLARS_OOC_MEMORY_BUDGET_MB` explicitly below the container/host limit, point `POLARS_TEMP_DIR` to a disk-backed volume (not RAM-backed `tmpfs`), optionally lower `POLARS_MAX_THREADS`, and set `MIMALLOC_PURGE_DELAY=0` on long-lived servers to return freed Rust heap pages promptly. Because streaming `JOIN` and `GROUP BY` do not preserve input row order, add an explicit `ORDER BY` when deterministic ordering is required, and pass typed integer arrays (`Int32Array` / `Uint32Array` / `BigInt64Array`) to `DataFrame.fromColumns()` for integer ID columns.
+> **Polars 2.x defaults (`py-2.2.0`):** Polars 2.x runs supported lazy `collect()` and SQL queries on the streaming engine (with partitioned group-bys, spilling joins, and automatic spill-to-disk on lazy scans) by default—pass `collect({ engine: "in-memory" })` to opt out, and inspect `lf.explain()` to verify pushdowns and plan behavior. For memory-constrained hosts or Docker/Kubernetes containers, prefer `LazyFrame.sinkParquet()` over `collect()` for large outputs, set `POLARS_OOC_MEMORY_BUDGET_MB` explicitly below the container/host limit, point `POLARS_TEMP_DIR` to a disk-backed volume (not RAM-backed `tmpfs`), optionally lower `POLARS_MAX_THREADS`, and set `MIMALLOC_PURGE_DELAY=0` on long-lived servers to return freed Rust heap pages promptly. Because streaming `JOIN` and `GROUP BY` do not preserve input row order, add an explicit `ORDER BY` when deterministic ordering is required, and pass typed integer arrays (`Int32Array` / `Uint32Array` / `BigInt64Array`) to `DataFrame.fromColumns()` for integer ID columns.
 >
-> **Security:** `LazyFrame.sql()` / `DataFrame.sql()` execute Polars `SQLContext` with file-reading table functions (`read_parquet`, `read_csv`, `read_ndjson`, `read_ipc`) enabled—do not pass untrusted user or LLM-generated SQL without sandboxing or blocking file-reading table functions.
+> **Security:** `LazyFrame.sql()` / `DataFrame.sql()` execute Polars `SQLContext` with file-reading table functions (`read_parquet`, `read_csv`, `read_ndjson`, `read_ipc`) enabled. Do not pass untrusted user or LLM-generated SQL without process/container-level OS isolation (a fail-closed SQL AST policy layer is planned for `0.2.0`, but OS/container isolation remains required for untrusted workloads).
 
 ## Benchmarks (TPC-H SF1 & WKB Spatial)
 
@@ -66,7 +68,7 @@ Measured on `linux-x64` (AMD Ryzen 7 5825U, 16 threads, Bun `1.4.5`, `bun-polars
 | **S2: Line-to-Polygon Clip (50k × 100 zones)**  |      **52.7 ms** (`geo`) |                                             — |             — |                    — |
 | **S3: Network Trace + Flow + CSR (100k edges)** | **23.5 ms** (`petgraph`) |                                             — |             — |                    — |
 
-_(Also verified with 100% test and 4-engine parity pass on `win32-x64` and `linux-arm64`.)_
+_(Median wall-clock times; also verified with 100% test and 4-engine parity pass on `win32-x64` and `linux-arm64`. Expanded p95, peak RSS, and independent `edge-spatial-wasm` benchmarks are tracked in [ROADMAP.md](https://github.com/CosmKiwi/bun-polars/blob/main/ROADMAP.md).)_
 
 ## Development & Verification
 

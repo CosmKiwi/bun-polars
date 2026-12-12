@@ -58,7 +58,7 @@ The Rust repository is structured as a three-crate Cargo workspace (Rust Edition
 
 ### Crate Responsibilities
 * **`cosmkiwi-spatial-core`:** Pure Rust (`std` + `alloc`, `wasm32-compatible`), containing all geometry, spatial indexing, clipping, graph traversal, and triangulation logic. Takes only standard Rust slices (`&[f64]`, `&[u8]`, `&[u32]`). Never imports `polars`, `bun`, or `wasm-bindgen`. Gates `rayon` behind `#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]` so native builds saturate all CPU cores while `wasm32` builds always compile single-threaded with zero `SharedArrayBuffer` dependencies.
-* **`bun-polars-ffi`:** The sole crate importing `polars` (pinned to `pola-rs/polars` `py-*` tags with Polars' `hashbrown` `[patch.crates-io]` fork). Uses `mimalloc` as `#[global_allocator]` to eliminate multi-threaded heap contention, enables `cosmkiwi-spatial-core/parallel`, manages generational handle lifecycles, executes `LazyFrame` / `SQLContext` plans, extracts Arrow buffers to pass into `cosmkiwi-spatial-core`, and wraps returned buffers back into Polars `DataFrame`s.
+* **`bun-polars-ffi`:** The sole crate importing `polars` (pinned to `pola-rs/polars` `py-*` tags with Polars' `hashbrown` `[patch.crates-io]` fork). Uses `mimalloc` (with `local_dynamic_tls` for safe `dlopen` on Linux ARM64) as `#[global_allocator]` to reduce multi-threaded heap contention, enables `cosmkiwi-spatial-core/parallel`, manages generational handle lifecycles, executes `LazyFrame` / `SQLContext` plans, extracts Arrow buffers to pass into `cosmkiwi-spatial-core`, and wraps returned buffers back into Polars `DataFrame`s.
 * **`edge-spatial-wasm`:** Depends on `cosmkiwi-spatial-core` (with `default-features = false`) + `wasm-bindgen`. Exposes ESM + `.d.ts` bindings (`@cosmkiwi/edge-spatial-wasm`) for on-demand tile clipping, point-in-polygon lookups, triangulation, and live CSR `.graph.bin` network tracing in edge workers and browsers.
 
 ---
@@ -67,7 +67,8 @@ The Rust repository is structured as a three-crate Cargo workspace (Rust Edition
 
 ### 3.1 Generational Handle Slab & Deterministic Cleanup
 Arrow buffers allocated in Rust are invisible to JavaScriptCore's garbage collector. To prevent memory leaks and use-after-free bugs:
-* All native objects live in a global `parking_lot::RwLock<SlotMap<DefaultKey, HandleEntry>>` registry in Rust (`parking_lot::RwLock` never poisons if a panic is caught, and `LazyFrame` is boxed to keep slot size compact). Handles cross FFI via `KeyData::as_ffi()` / `KeyData::from_ffi(u64)`, providing built-in generational protection against double-dispose or stale handle access.
+* **Current `0.1.x` Registry:** All native objects live in a global `parking_lot::RwLock<SlotMap<DefaultKey, HandleEntry>>` registry in Rust (`parking_lot::RwLock` never poisons if a panic is caught, and `LazyFrame` is boxed to keep slot size compact). Handles cross FFI via `KeyData::as_ffi()` / `KeyData::from_ffi(u64)`, providing generational protection against double-dispose or stale handle access. `clone_df` / `clone_as_lazy` release the lock immediately after cloning Polars' `Arc`-backed handles, while `with_df`, `with_df_mut`, `with_spatial_index`, and `with_network` currently hold the registry read/write guard across the call.
+* **Planned `0.2.0` Concurrency Hardening:** Wrap registry entries in `Arc<NativeResource>` (with per-resource synchronization for mutable `DataFrame` operations) so operations acquire an `Arc` clone and release the global `SlotMap` lock immediately before executing. Under this model, concurrent `dispose()` removes the generational key immediately—preventing any new acquisitions through that handle—while allowing any already-acquired operation to finish safely against its `Arc` reference without blocking or racing.
 * Every TypeScript wrapper (`LazyFrame`, `DataFrame`, `SpatialIndex`, `NetworkGraph`) extends `NativeHandle` implementing `Disposable` (`[Symbol.dispose]()`) for deterministic cleanup with TypeScript's `using` keyword, backed by a `FinalizationRegistry` fallback.
 
 ```typescript
@@ -80,7 +81,7 @@ using materialized = filtered.collect(); // streaming by default in Polars 2.x
 ### 3.2 Panic Safety & Buffer Ownership Contract
 * **Zero Uncaught Panics:** Every `extern "C"` entrypoint wraps its body in `std::panic::catch_unwind`. Uncaught Rust panics never unwind across `bun:ffi` into Bun.
 * **Thread-Local Error Channel:** On error or caught panic, Rust records a descriptive message in a thread-local `LAST_ERROR: RefCell<String>` and returns `0` (invalid `u64` handle) or `-1` status code. TypeScript reads failures immediately via `bp_last_error()`.
-* **Explicit Buffer Lifetimes:** Because `bun:ffi` does not support returning C structs by value, Rust-allocated return buffers (Arrow IPC streams, contiguous column copies, JSON metadata, error strings) are written into caller-provided out-pointer parameters `(out_ptr, out_len)` via `Vec::into_boxed_slice()` (guaranteeing `capacity == len`), copied into JS `TypedArray`s, and freed immediately via `bp_free_bytes(ptr, len)`.
+* **Explicit Buffer Lifetimes (Copy-and-Free Contract):** Because `bun:ffi` does not support returning C structs by value, Rust-allocated return buffers (Arrow IPC streams, contiguous column copies, JSON metadata, error strings) are written into caller-provided out-pointer parameters `(out_ptr, out_len)` via `Vec::into_boxed_slice()` (guaranteeing `capacity == len`), copied into JS `TypedArray`s in a single bulk `memcpy`, and freed immediately via `bp_free_bytes(ptr, len)`. In `0.x`, `@cosmkiwi/bun-polars` intentionally favors this predictable copy-and-free bulk transfer over borrowed external `ArrayBuffer`s to avoid dangling-pointer lifetimes across GC boundaries.
 
 ### 3.3 Synchronous FFI & Event-Loop Guidance
 * `bun:ffi` calls are synchronous, giving zero async scheduling overhead for CLI batch pipelines and fast metadata/schema inspection (`nRows: 0`).
@@ -129,7 +130,7 @@ Most tabular transforms compile to SQL executed against Polars' `SQLContext` (lo
 Apportions linear features across intersecting polygons **without mutating or dropping source geometries or attributes**:
 
 * **Fast-Path Containment:** Tests `poly.contains(&line)` before clipping. Lines wholly inside a single polygon receive `share = 1.0` immediately (~80–90% of segments), skipping boolean clipping.
-* **Boolean Clipping (`geo::BooleanOps::clip`):** Boundary-crossing lines are clipped against candidate polygons to compute exact geodesic (`crsMode: "geographic"`) or planar (`crsMode: "projected"`) sub-lengths ($L_{\text{part}}$) and proportional shares ($L_{\text{part}} / L_{\text{total}}$).
+* **Boolean Clipping (`geo::BooleanOps::clip`):** Boundary-crossing lines are clipped against candidate polygons in planar coordinate space to compute sub-lengths ($L_{\text{part}}$) and proportional shares ($L_{\text{part}} / L_{\text{total}}$). `crsMode: "geographic"` measures line lengths using Haversine (meters), while `crsMode: "projected"` uses planar Euclidean distance; note that Haversine length measurement does not make planar clipping geodesically exact, so datasets spanning large extents, high latitudes, or the antimeridian should project to a local metric CRS (`crsMode: "projected"`) prior to clipping.
 * **Two Output Modes:**
   * `mode: "weights"` — Emits a compact allocation table `(row_idx, poly_id, allocated_m, share)` for metric rollups (`metric * share`).
   * `mode: "clipped"` — Preserves all parent DataFrame columns (including untouched original `geom`) while appending `row_idx`, `poly_id`, `clipped_geom` (WKB), `clipped_length_m`, and `share` (controllable via `preserveParentColumns`).
@@ -149,7 +150,7 @@ Builds directed or undirected topological graphs (`petgraph` + Compressed Sparse
   * `trace({ seeds, direction, maxDistanceMeters, maxHops })`: Upstream/downstream/both Dijkstra traversal respecting open/closed edge status (`edge_idx`, `is_reachable`, `hop_count`, `network_distance_m`).
   * `accumulateFlow(df, { demandCol, cycleHandling })`: Reverse topological rollup from extremities to outfalls/sinks (`edge_idx`, `cumulative_<metric>`, `upstream_edge_count`).
   * `shortestPath(fromNode, toNode, cost?)`: Least-cost routing via `petgraph::algo::astar`, using edge `length_m` by default or an optional custom `costCol`.
-* **Edge Portability:** Serializes to a compact binary CSR `.graph.bin` (`CKGR` header) artifact via `toCsr()` / `fromCsr()` for sub-millisecond live tracing inside edge workers via `edge-spatial-wasm`.
+* **Edge Portability:** Serializes to a compact binary CSR `.graph.bin` (`CKGR` header) artifact via `toCsr()` / `fromCsr()` for low-latency live tracing inside edge workers via `edge-spatial-wasm` (Polars tabular execution remains native-only; WASM executes only `cosmkiwi-spatial-core` algorithms within single-threaded linear memory).
 
 ---
 
@@ -162,7 +163,7 @@ Rather than embedding application-specific binary file formats inside Rust, `@co
 * **Packed Binary / UTF-8 Views (`col.toBinaryBuffers()`):**
   * Calls `.rechunk()` and normalizes Polars' internal Arrow `Utf8View` / `BinaryView` / chunked buffers into contiguous `{ offsets, data, validity?, isUtf8 }` (`Uint32Array` offsets, auto-upgrading to `BigUint64Array` if payload > 4 GB).
 * **Batched Arrow Streaming (`df.iterBatches(batchSize)`):**
-  * Yields sliced `DataFrame` handles with automatic disposal on each iteration so TypeScript packers can serialize multi-million-row outputs with flat peak memory.
+  * Yields sliced `DataFrame` handles with automatic disposal on each iteration, bounding per-batch JS materialization when iterating an eager `DataFrame` (for full-pipeline bounded memory without materializing the entire table, use lazy `scanParquet()` → `sinkParquet()`).
 * **Generic Tile & Polygon Render Prep (`cosmkiwi-spatial-core`):**
   * `df.triangulatePolygons(geomCol)` — Parallel `earcutr` triangulation across WKB polygons returning flat `{ vertices: Float64Array, indices: Uint32Array, featureOffsets: Uint32Array }`.
   * `df.clipToBounds(geomCol, bounds, targetCol?)` — Clips geometries against `[minX, minY, maxX, maxY]` bounding boxes in Rust (`geo::BooleanOps::clip` / `intersection`).
