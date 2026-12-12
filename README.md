@@ -52,6 +52,24 @@ import { DataFrame, SpatialIndex, NetworkGraph } from "@cosmkiwi/bun-polars";
 >
 > **Vite / SSR on Bun:** When using `@cosmkiwi/bun-polars` inside Vite/SvelteKit servers on Bun, run with `bun --bun vite dev`, add `"@cosmkiwi/bun-polars"` to `ssr.external` in `vite.config.ts`, and offload multi-second queries to a Bun `Worker` so synchronous `bun:ffi` calls do not block the HTTP event loop.
 
+## When to Use (and When Not To)
+
+`@cosmkiwi/bun-polars` is designed as a **columnar analytics, geospatial allocation, and network computation runtime for Bun and Edge TypeScript**—keeping data in Rust/Arrow buffers through SQL, spatial indexing, and graph traversal, then exporting bulk `TypedArray` / packed binary buffers straight to your TypeScript application or binary packer.
+
+**Strongest fit:**
+- **Bun ETL & binary packers:** Reading Parquet/CSV/NDJSON/Arrow IPC, transforming via Polars SQL, and extracting `toTypedArray()` / `toBinaryBuffers()` without materializing millions of JS row objects.
+- **Geospatial & network pipelines:** Point-in-polygon (`rstar`), non-destructive line-to-polygon allocation/clipping (`geo`), polygon triangulation (`earcutr`), and directed/undirected graph tracing, flow accumulation, and A* routing (`petgraph` + `.graph.bin` CSR).
+- **Edge & browser spatial/graph queries:** Running the same pure-Rust spatial/network core in Cloudflare Workers or browsers via `@cosmkiwi/edge-spatial-wasm` (~369 KB packaged, single-threaded, zero `SharedArrayBuffer` / COOP-COEP requirement).
+
+**When another local/edge tool is a better fit:**
+
+| Tool | Reach for it instead when… |
+| :--- | :--- |
+| **DuckDB (`@duckdb/node-api` / `duckdb-wasm`)** | You need **browser-side SQL analytics** (Polars tabular execution is native-only), rely heavily on DuckDB-specific SQL/extensions (`QUALIFY`, `zipfs`, `ST_Transform` CRS reprojection), or need DuckDB's mature low-RAM buffer manager for complex multi-table SQL ETL. |
+| **SQLite (`bun:sqlite` / `sqlite-wasm`)** | Your workload is transactional OLTP, frequent row-level updates, key/point lookups, or FTS5 full-text search over small-to-medium local/client datasets. |
+| **Python Polars** | You are working in Python notebooks / ML workflows (`scikit-learn`, PyTorch, PyArrow) or rely on Polars' full Python expression-builder API. |
+| **`nodejs-polars`** | You are running on **Node.js** (not Bun) and need an N-API DataFrame binding with expression-builder chaining rather than Polars SQL. |
+
 ## Benchmarks (TPC-H SF1 & WKB Spatial)
 
 Measured on `linux-x64` (AMD Ryzen 7 5825U, 16 threads, Bun `1.4.5`, `bun-polars-ffi --release` with `mimalloc`, 100% row/checksum parity verified across all 4 engines — see [benchmarks/README.md](./benchmarks/README.md) to reproduce):

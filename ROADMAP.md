@@ -72,6 +72,7 @@ Make the existing FFI, SQL, and spatial foundations boringly reliable under conc
   - Expose `slice` / row-group range options on `scanParquet()` to support horizontal sharding across Bun `Worker` threads or multi-node workers, exchanging partial aggregates via Arrow IPC (`toIpc()` / `readIpc()`).
 - **Extended Spatial & Graph Capabilities:**
   - GeoParquet metadata / CRS preservation and polygon-to-polygon spatial joins / overlay operations.
+  - Pure-Rust raster/DEM contour polygonization (`contoursFromGrid` via marching squares, native + `wasm32`, zero GDAL) converting flat elevation grids into WKB contour/inundation polygons ready for `SpatialIndex`, `simplify()`, and `triangulatePolygons()`.
   - Local OpenStreetMap `.osm.pbf` reader (`readOsmPbf` / `scanOsmPbf` via pure-Rust `osmpbf`) producing Polars DataFrames of nodes and routable edges with WKB geometries that feed directly into `SpatialIndex` (`rstar`) and `NetworkGraph` (`petgraph`).
   - Incremental graph mutation / dynamic edge-weight overlays without rebuilding the full CSR `.graph.bin`.
 - **Enterprise & Interop (`0.3.x+` → `1.0.0`):**
