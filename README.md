@@ -49,6 +49,26 @@ import { DataFrame, SpatialIndex, NetworkGraph } from "@cosmkiwi/bun-polars";
 > **Polars 2.x defaults (`py-2.2.0`):** Polars 2.x runs supported lazy `collect()` and SQL queries on the streaming engine (with partitioned group-bys, spilling joins, and automatic spill-to-disk on lazy scans) by default—pass `collect({ engine: "in-memory" })` to opt out, and inspect `lf.explain()` to verify pushdowns and plan behavior. For memory-constrained hosts or Docker/Kubernetes containers, prefer `LazyFrame.sinkParquet()` over `collect()` for large outputs, set `POLARS_OOC_MEMORY_BUDGET_MB` explicitly below the container/host limit, point `POLARS_TEMP_DIR` to a disk-backed volume (not RAM-backed `tmpfs`), optionally lower `POLARS_MAX_THREADS`, and set `MIMALLOC_PURGE_DELAY=0` on long-lived servers to return freed Rust heap pages promptly. Because streaming `JOIN` and `GROUP BY` do not preserve input row order, add an explicit `ORDER BY` when deterministic ordering is required, and pass typed integer arrays (`Int32Array` / `Uint32Array` / `BigInt64Array`) to `DataFrame.fromColumns()` for integer ID columns.
 >
 > **Security:** `LazyFrame.sql()` / `DataFrame.sql()` execute Polars `SQLContext` with file-reading table functions (`read_parquet`, `read_csv`, `read_ndjson`, `read_ipc`) enabled. Do not pass untrusted user or LLM-generated SQL without process/container-level OS isolation (a fail-closed SQL AST policy layer is planned for `0.2.0`, but OS/container isolation remains required for untrusted workloads).
+>
+> **Vite / SSR on Bun:** When using `@cosmkiwi/bun-polars` inside Vite/SvelteKit servers on Bun, run with `bun --bun vite dev`, add `"@cosmkiwi/bun-polars"` to `ssr.external` in `vite.config.ts`, and offload multi-second queries to a Bun `Worker` so synchronous `bun:ffi` calls do not block the HTTP event loop.
+
+## When to Use (and When Not To)
+
+`@cosmkiwi/bun-polars` is designed as a **columnar analytics, geospatial allocation, and network computation runtime for Bun and Edge TypeScript**—keeping data in Rust/Arrow buffers through SQL, spatial indexing, and graph traversal, then exporting bulk `TypedArray` / packed binary buffers straight to your TypeScript application or binary packer.
+
+**Strongest fit:**
+- **Bun ETL & binary packers:** Reading Parquet/CSV/NDJSON/Arrow IPC, transforming via Polars SQL, and extracting `toTypedArray()` / `toBinaryBuffers()` without materializing millions of JS row objects.
+- **Geospatial & network pipelines:** Point-in-polygon (`rstar`), non-destructive line-to-polygon allocation/clipping (`geo`), polygon triangulation (`earcutr`), and directed/undirected graph tracing, flow accumulation, and A* routing (`petgraph` + `.graph.bin` CSR).
+- **Edge & browser spatial/graph queries:** Running the same pure-Rust spatial/network core in Cloudflare Workers or browsers via `@cosmkiwi/edge-spatial-wasm` (~369 KB packaged, single-threaded, zero `SharedArrayBuffer` / COOP-COEP requirement).
+
+**When another local/edge tool is a better fit:**
+
+| Tool | Reach for it instead when… |
+| :--- | :--- |
+| **DuckDB (`@duckdb/node-api` / `duckdb-wasm`)** | You need **browser-side SQL analytics** (Polars tabular execution is native-only), rely heavily on DuckDB-specific SQL/extensions (`QUALIFY`, `zipfs`, `ST_Transform` CRS reprojection), or need DuckDB's mature low-RAM buffer manager for complex multi-table SQL ETL. |
+| **SQLite (`bun:sqlite` / `sqlite-wasm`)** | Your workload is transactional OLTP, frequent row-level updates, key/point lookups, or FTS5 full-text search over small-to-medium local/client datasets. |
+| **Python Polars** | You are working in Python notebooks / ML workflows (`scikit-learn`, PyTorch, PyArrow) or rely on Polars' full Python expression-builder API. |
+| **`nodejs-polars`** | You are running on **Node.js** (not Bun) and need an N-API DataFrame binding with expression-builder chaining rather than Polars SQL. |
 
 ## Benchmarks (TPC-H SF1 & WKB Spatial)
 

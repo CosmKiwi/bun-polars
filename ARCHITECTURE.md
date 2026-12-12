@@ -1,6 +1,6 @@
 # Architecture & Design Document: `@cosmkiwi/bun-polars` & `cosmkiwi-spatial-core`
 
-**Status:** Implemented — Experimental (`v1.2` / `0.x`, MIT)  
+**Status:** Implemented — Experimental (`0.x`, MIT)  
 **Scope:** Native Rust DataFrame, SQL, Geospatial, and Network Connectivity Engine for Bun (`bun:ffi`) and Edge/Browser Runtimes (`wasm32`)
 
 ---
