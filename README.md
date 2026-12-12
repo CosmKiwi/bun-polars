@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/CosmKiwi/bun-polars/main/assets/bun-polars-hero.jpg" alt="@cosmkiwi/bun-polars — Native Rust Polars SQL, Spatial R-Tree &amp; Graph Engine for Bun &amp; Edge" width="100%" />
+</p>
+
 # `@cosmkiwi/bun-polars`
 
 [![CI](https://github.com/CosmKiwi/bun-polars/actions/workflows/ci.yml/badge.svg)](https://github.com/CosmKiwi/bun-polars/actions/workflows/ci.yml)
