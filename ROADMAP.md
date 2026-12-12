@@ -22,6 +22,12 @@ This document tracks the current baseline and potential future directions for `@
 
 ## `0.2.x` — Production Hardening & Edge Scale
 
+- **Spatial Proximity & Centroids (`cosmkiwi-spatial-core`, native + `wasm32`):**
+  - Completes a minimal 5-primitive spatial core (alongside `0.1`'s containment and line-to-polygon allocation/clipping) with zero new crate dependencies:
+    - `df.polygonCentroids(geomCol, { mode?: "centroid" | "interior_point" })` — parallel `geo::Centroid` and guaranteed-interior `geo::InteriorPoint` extraction returning contiguous TypedArrays or WKB points.
+    - `SpatialIndex.nearest(xs, ys, { maxDistanceMeters?, crsMode? })` — R-Tree nearest-polygon lookup (`k=1`) for points slightly outside polygon boundaries (e.g. road-frontage addresses).
+    - `LineIndex` (`fromWkb` / `fromParquetCached`, `nearest`, `withinTolerance`) — point-to-nearest-line and corridor/buffer searches returning flat TypedArrays / CSR pair tables (`line_id`, `distance_m`, snapped `snap_x`/`snap_y`, and `0.0..1.0` linear-referencing `fraction`), plus direct snapping of external point demands onto `NetworkGraph` edges.
+  - Uses latitude-compensated `cos(lat)` R-Tree pruning + exact `Haversine` distance in `geographic` mode and exact `Euclidean` distance in `projected` mode.
 - **SQL Sandbox (`{ allowFileScans: false }`) for Multi-Tenant & AI Agents:**
   - AST-level SQL validation (via `sqlparser`, already in the `polars-sql` dependency tree) before `SQLContext::execute()` to optionally block file-reading table functions (`read_parquet`, `read_csv`, `read_ndjson`, `read_ipc`) and DDL/`COPY` write statements. Because `SQLContext` only exposes explicitly bound frames, this provides a zero-config SQL sandbox for Bun MCP servers, AI agents, and multi-tenant dashboards without interfering with host/TLS access.
 - **Polars 2.2 SQL Enhancements (`COPY TO`, `PIVOT`, Views/Macros & Bind Parameters):**
@@ -49,3 +55,10 @@ This document tracks the current baseline and potential future directions for `@
   - Incremental graph mutation / dynamic edge-weight overlays without rebuilding the full CSR `.graph.bin`.
 - **`1.0.0` Stability Freeze:**
   - Lock the public TypeScript API, C ABI stability policy, and `.graph.bin` (`CKGR`) binary format guarantees.
+
+---
+
+## Explicit Non-Goals
+
+- **No C++ `PROJ` / `GDAL` on-the-fly CRS reprojection:** Keeping `cosmkiwi-spatial-core` 100% pure Rust with `crsMode: "geographic" | "projected"` avoids heavy C/C++ cross-compilation dependencies and keeps `@cosmkiwi/edge-spatial-wasm` compact (~369 KB). Reproject upstream when mixing coordinate systems.
+- **No full Python Polars expression-builder AST parity:** SQL (`SQLContext`) + targeted native Rust scalar/spatial primitives remain the primary API surface rather than mirroring hundreds of expression-builder methods.
