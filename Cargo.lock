@@ -289,7 +289,7 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "bun-polars-ffi"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "cosmkiwi-spatial-core",
  "mimalloc",
@@ -477,7 +477,7 @@ checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 
 [[package]]
 name = "cosmkiwi-spatial-core"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "earcutr",
  "geo",
@@ -614,7 +614,7 @@ dependencies = [
 
 [[package]]
 name = "edge-spatial-wasm"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "cosmkiwi-spatial-core",
  "serde",
