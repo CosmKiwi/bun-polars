@@ -5,15 +5,24 @@ Outputs JSON matching suites/common.ts BenchResult schema.
 """
 
 import json
+import math
 import os
+import sys
 import time
 from pathlib import Path
 from typing import Callable
+
+try:
+    import resource
+except ImportError:
+    resource = None  # type: ignore[assignment]
 
 import duckdb
 import polars as pl
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+DEFAULT_RUNS = int(os.environ.get("BENCH_RUNS", "10"))
+DEFAULT_WARMUP = int(os.environ.get("BENCH_WARMUP", "2"))
 LINEITEM = (DATA_DIR / "lineitem.parquet").as_posix()
 ORDERS = (DATA_DIR / "orders.parquet").as_posix()
 CUSTOMER = (DATA_DIR / "customer.parquet").as_posix()
@@ -23,30 +32,55 @@ SINK_PL = (DATA_DIR / "_sink_pypolars.parquet").as_posix()
 SINK_DDB = (DATA_DIR / "_sink_duckdb.parquet").as_posix()
 
 
+def _rss_mb() -> float:
+    if resource is None:
+        return 0.0
+    ru = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    # macOS reports bytes; Linux reports kilobytes
+    return ru / (1024.0 * 1024.0) if sys.platform == "darwin" else ru / 1024.0
+
+
+def _percentile(sorted_vals: list[float], p: float) -> float:
+    if not sorted_vals:
+        return 0.0
+    idx = min(len(sorted_vals) - 1, max(0, math.ceil((p / 100.0) * len(sorted_vals)) - 1))
+    return sorted_vals[idx]
+
+
 def time_bench(
     suite: str,
     benchmark: str,
     engine: str,
     fn: Callable[[], tuple[int, float]],
-    warmup: int = 1,
-    runs: int = 3,
+    warmup: int = DEFAULT_WARMUP,
+    runs: int = DEFAULT_RUNS,
 ) -> dict:
-    for _ in range(warmup):
-        fn()
-    times: list[float] = []
+    cold_ms = 0.0
     rows, checksum = 0, 0.0
-    for _ in range(runs):
+    for i in range(warmup):
         t0 = time.perf_counter()
         rows, checksum = fn()
-        times.append((time.perf_counter() - t0) * 1000.0)
+        dt = (time.perf_counter() - t0) * 1000.0
+        if i == 0:
+            cold_ms = dt
+    times: list[float] = []
+    for i in range(runs):
+        t0 = time.perf_counter()
+        rows, checksum = fn()
+        dt = (time.perf_counter() - t0) * 1000.0
+        if warmup == 0 and i == 0:
+            cold_ms = dt
+        times.append(dt)
     times.sort()
     return {
         "suite": suite,
         "benchmark": benchmark,
         "engine": engine,
-        "medianMs": round(times[len(times) // 2], 2),
+        "medianMs": round(_percentile(times, 50), 2),
+        "p95Ms": round(_percentile(times, 95), 2),
         "minMs": round(times[0], 2),
-        "rssMb": 0.0,
+        "coldMs": round(cold_ms, 2),
+        "rssMb": round(_rss_mb(), 1),
         "rows": int(rows),
         "checksum": round(float(checksum), 4),
     }

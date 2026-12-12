@@ -9,6 +9,7 @@ pub mod polars_compat;
 pub mod registry;
 pub mod scalars;
 pub mod spatial_bridge;
+pub mod sql_policy;
 
 use polars::prelude::{DataFrame, IntoLazy};
 use serde::Deserialize;
@@ -542,6 +543,49 @@ pub unsafe extern "C" fn bp_sql_execute(
         }
 
         let result_lf = polars_compat::sql_execute(self_lf, named, query)?;
+        Ok(registry::insert(HandleEntry::LazyFrame(Box::new(
+            result_lf,
+        ))))
+    })
+}
+
+/// Executes a Polars SQL query with explicit `SqlOptions` (`policy: "trusted" | "restricted"`,
+/// positional or named `params`), returning a `LazyFrame` handle (`0` on error).
+///
+/// # Safety
+/// Input pointers must be valid for their respective byte lengths.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_sql_execute_with_opts(
+    self_handle: u64,
+    query_ptr: *const u8,
+    query_len: usize,
+    tables_ptr: *const u8,
+    tables_len: usize,
+    opts_ptr: *const u8,
+    opts_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| unsafe {
+        let query = abi::read_str(query_ptr, query_len)?;
+        let table_refs: Vec<NamedTableRef> = abi::read_optional_json(tables_ptr, tables_len)?;
+        let opts: sql_policy::SqlOptions = abi::read_optional_json(opts_ptr, opts_len)?;
+
+        let self_lf = if self_handle != 0 {
+            Some(registry::clone_as_lazy(self_handle)?)
+        } else {
+            None
+        };
+        let mut named = Vec::with_capacity(table_refs.len());
+        for t in table_refs {
+            let h: u64 = t.handle.parse().map_err(|_| {
+                format!(
+                    "invalid handle string '{}' for table '{}'",
+                    t.handle, t.name
+                )
+            })?;
+            named.push((t.name, registry::clone_as_lazy(h)?));
+        }
+
+        let result_lf = polars_compat::sql_execute_with_opts(self_lf, named, query, &opts)?;
         Ok(registry::insert(HandleEntry::LazyFrame(Box::new(
             result_lf,
         ))))

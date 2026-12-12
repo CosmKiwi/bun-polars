@@ -13,6 +13,7 @@ import type {
   CollectOptions,
   ConcatOptions,
   CsvOptions,
+  SqlOptions,
   WriteParquetOptions,
 } from "./types";
 
@@ -91,7 +92,11 @@ export class LazyFrame extends NativeHandle {
    * `read_csv`, `read_ndjson`, `read_ipc`) against local paths and URLs. Do not pass
    * untrusted user or LLM-generated SQL without sandboxing or blocking file table functions.
    */
-  static sql(query: string, tables?: Record<string, DataFrame | LazyFrame>): LazyFrame {
+  static sql(
+    query: string,
+    tables?: Record<string, DataFrame | LazyFrame>,
+    opts?: SqlOptions,
+  ): LazyFrame {
     const lib = getNativeLib();
     const queryBytes = encodeUtf8(query);
     const tableRefs = tables
@@ -102,13 +107,26 @@ export class LazyFrame extends NativeHandle {
       : undefined;
     const tablesBytes = encodeJson(tableRefs);
 
-    const h = lib.symbols.bp_sql_execute(
-      0n,
-      bufPtr(queryBytes),
-      BigInt(queryBytes.byteLength),
-      bufPtr(tablesBytes),
-      BigInt(tablesBytes.byteLength),
-    );
+    const h = opts
+      ? (() => {
+          const optsBytes = encodeJson(opts);
+          return lib.symbols.bp_sql_execute_with_opts(
+            0n,
+            bufPtr(queryBytes),
+            BigInt(queryBytes.byteLength),
+            bufPtr(tablesBytes),
+            BigInt(tablesBytes.byteLength),
+            bufPtr(optsBytes),
+            BigInt(optsBytes.byteLength),
+          );
+        })()
+      : lib.symbols.bp_sql_execute(
+          0n,
+          bufPtr(queryBytes),
+          BigInt(queryBytes.byteLength),
+          bufPtr(tablesBytes),
+          BigInt(tablesBytes.byteLength),
+        );
     return new LazyFrame(checkHandle(h, "LazyFrame.sql"));
   }
 
@@ -123,7 +141,11 @@ export class LazyFrame extends NativeHandle {
    * `read_csv`, `read_ndjson`, `read_ipc`) against local paths and URLs. Do not pass
    * untrusted user or LLM-generated SQL without sandboxing or blocking file table functions.
    */
-  sql(query: string, tables?: Record<string, DataFrame | LazyFrame>): LazyFrame {
+  sql(
+    query: string,
+    tables?: Record<string, DataFrame | LazyFrame>,
+    opts?: SqlOptions,
+  ): LazyFrame {
     const lib = getNativeLib();
     const queryBytes = encodeUtf8(query);
     const tableRefs = tables
@@ -134,13 +156,26 @@ export class LazyFrame extends NativeHandle {
       : undefined;
     const tablesBytes = encodeJson(tableRefs);
 
-    const h = lib.symbols.bp_sql_execute(
-      this.handle,
-      bufPtr(queryBytes),
-      BigInt(queryBytes.byteLength),
-      bufPtr(tablesBytes),
-      BigInt(tablesBytes.byteLength),
-    );
+    const h = opts
+      ? (() => {
+          const optsBytes = encodeJson(opts);
+          return lib.symbols.bp_sql_execute_with_opts(
+            this.handle,
+            bufPtr(queryBytes),
+            BigInt(queryBytes.byteLength),
+            bufPtr(tablesBytes),
+            BigInt(tablesBytes.byteLength),
+            bufPtr(optsBytes),
+            BigInt(optsBytes.byteLength),
+          );
+        })()
+      : lib.symbols.bp_sql_execute(
+          this.handle,
+          bufPtr(queryBytes),
+          BigInt(queryBytes.byteLength),
+          bufPtr(tablesBytes),
+          BigInt(tablesBytes.byteLength),
+        );
     return new LazyFrame(checkHandle(h, "LazyFrame.sql"));
   }
 
