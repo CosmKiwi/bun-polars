@@ -6,6 +6,8 @@ on:
     paths:
       - "packages/bun-polars/src/**"
       - "crates/**/src/**"
+      - "docs/**"
+      - "scripts/generate-llms-docs.ts"
       - "README.md"
       - "typedoc.json"
       - ".github/workflows/docs.yml"
@@ -41,8 +43,11 @@ jobs:
       - name: Install JS devDependencies
         run: bun install --frozen-lockfile
 
-      - name: Build TypeScript API docs (TypeDoc)
-        run: bun run docs:ts
+      - name: Build TypeScript declarations & API docs (TypeDoc + llms.txt)
+        run: |
+          bun run build:ts
+          bun run docs:ts
+          bun run docs:llms
 
       - name: Build Rust API docs (rustdoc)
         run: cargo doc --no-deps --workspace
