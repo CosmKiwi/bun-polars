@@ -1,6 +1,6 @@
 # Roadmap
 
-This document tracks the current `0.1.x` baseline and planned work for `@cosmkiwi/bun-polars` and `@cosmkiwi/edge-spatial-wasm`. The next milestone (`0.2.0`) prioritizes **production hardening, concurrency safety, and verification of the existing foundation** before expanding the feature surface.
+This document tracks shipped milestones (`0.1.x` → `0.2.1`) and planned work for `@cosmkiwi/bun-polars` and `@cosmkiwi/edge-spatial-wasm`. With `0.2.0` / `0.2.1` production hardening and core DX complete, the next milestone (`0.2.x`) focuses on **spatial completeness, columnar ingestion parity, and SQL ergonomics**.
 
 ---
 
@@ -20,32 +20,36 @@ This document tracks the current `0.1.x` baseline and planned work for `@cosmkiw
 
 ---
 
-## `0.2.0` — Production Hardening (Priority 1)
+## `0.2.0` / `0.2.1` — Production Hardening & DX Polish (Shipped)
 
-Make the existing FFI, SQL, and spatial foundations boringly reliable under concurrent and hostile workloads before adding new API surface:
+Hardened the FFI, SQL, and spatial foundations under concurrent and hostile workloads, and folded real-world dogfooding ergonomics into the core API:
 
-- **`Arc`-Backed Handle Registry & Concurrent Disposal Semantics** *(implemented on `dev`)*:
-  - Refactored `HandleEntry` in `crates/bun-polars-ffi/src/registry.rs` to store `Arc<NativeResource>` (with per-resource `RwLock<DataFrame>` for mutable `DataFrame` operations) so operations acquire an `Arc` clone and release the global `SlotMap` lock immediately before executing.
+- **`Arc`-Backed Handle Registry & Concurrent Disposal Semantics:**
+  - Refactored `HandleEntry` in `crates/bun-polars-ffi/src/registry.rs` to store `Arc<NativeResource>` (with per-resource `parking_lot::RwLock<DataFrame>` for mutable `DataFrame` operations) so operations acquire an `Arc` clone and release the global `SlotMap` lock immediately before executing.
   - Enforced and barrier-tested deterministic concurrent semantics: `dispose()` removes the generational handle immediately (blocking all subsequent acquisitions via that handle, even after slot reuse), while any in-flight operation completes safely on its `Arc` clone.
-- **FFI Lifecycle & Concurrency Stress-Test Suite** *(implemented on `dev`)*:
+- **FFI Lifecycle & Concurrency Stress-Test Suite:**
   - Dedicated Rust barrier concurrency tests + Bun multi-Worker stress suite (`packages/bun-polars/test/memory/concurrency-stress.test.ts`) covering repeated allocation/disposal loops, stale handles, double disposal, concurrent multi-Worker SQL/Spatial/Network execution, `dispose()` racing against active reads/mutations, error recovery, large-payload UTF-8 `toBinaryBuffers()` / `iterBatches()`, and bounded RSS behavior.
-- **Fail-Closed SQL AST Policy & Normalization Pass (`sqlparser::visitor::VisitorMut`)** *(implemented on `dev`)*:
+- **Fail-Closed SQL AST Policy & Normalization Pass (`sqlparser::visitor::VisitorMut`):**
   - Single zero-regex AST pass pinned to `sqlparser 0.63.0` (`polars-sql`'s exact version and `GenericDialect`) before `SQLContext::execute()`, exposed via `policy: "restricted"` (distinct from trusted default execution) that **fails closed** on unrecognized or unsupported syntax/constructs—explicitly permitting `With` (CTEs), `JOIN`s, `Derived`, `Pivot`, and `Unpivot`, while blocking file-reading table functions (`TableFactor::Table { args: Some(_) }`, `TableFactor::Function`), `COPY`, stacked queries, and DDL/DML statements.
-  - Portable `Expr::Cast` type-alias canonicalization (`UINT8`→`UTINYINT`, `UINT16`→`USMALLINT`, `UINT32`→`UINTEGER`, `UINT64`→`UBIGINT`, `STRING`/`TEXT`→`VARCHAR`), native `$1` / `$param` bind parameters (`Value::Placeholder`), plus contract tests for `TRY_CAST`, double-quoted identifier preservation (`quote_style: Some('"')`), and streaming `ORDER BY` + `sinkParquet()` byte-identical determinism.
-  - Clearly document that SQL-level AST restrictions complement—and never replace—OS/container-level filesystem, network, and memory isolation for genuinely untrusted workloads.
-- **Spatial Allocation Conservation & Determinism Verification** *(implemented on `dev`)*:
+  - Portable `Expr::Cast` type-alias canonicalization (`UINT8`→`UTINYINT`, `UINT16`→`USMALLINT`, `UINT32`→`UINTEGER`, `UINT64`→`UBIGINT`, `STRING`/`TEXT`→`VARCHAR`), native `$1` / `$param` bind parameters (`Value::Placeholder`), trusted-mode fast path, plus contract tests for `TRY_CAST`, double-quoted identifier preservation (`quote_style: Some('"')`), and streaming `ORDER BY` + `sinkParquet()` byte-identical determinism.
+  - Documented that SQL-level AST restrictions complement—and never replace—OS/container-level filesystem, network, and memory isolation for genuinely untrusted workloads.
+- **Spatial Allocation Conservation & Determinism Verification:**
   - Hardened overlapping-polygon fast-path determinism in `clipping.rs` and added conservation property tests proving $\sum \text{allocated} + \text{unallocated} = L_{\text{total}}$ (within `1e-6`) across multipart geometries, zero-length/degenerate lines, overlapping polygons, and all three boundary modes (`split` | `first` | `allow_overlap`).
-  - Content-hash determinism contract test verifying that explicit `ORDER BY` + `sinkParquet()` produces byte-identical output after streaming `JOIN`.
-- **Fuzzing & `.graph.bin` (`CKGR`) Binary Format Hardening** *(implemented on `dev`)*:
+- **Fuzzing & `.graph.bin` (`CKGR`) Binary Format Hardening:**
   - Hardened `wkb_io.rs` against untrusted `u32::MAX` OOM allocation bombs (`validate_count` before `Vec::with_capacity`) and stack-overflow recursion (`MAX_WKB_DEPTH = 32`), plus 1,024 deterministic malformed-input fuzz tests.
   - Hardened `NetworkGraph::from_csr_bytes` with checked integer arithmetic (safe on 32-bit `wasm32`), `row_ptr` endpoint validation, `col_idx < num_nodes` bounds validation, and finite non-negative weight checks, plus 500 deterministic CSR fuzz tests.
-- **Benchmark Rigor & Independent WASM Benchmarks** *(implemented on `dev`)*:
-  - Upgraded `benchmarks/` to report 10-repetition medians (`BENCH_RUNS`), p95 latency, cold-start latency, and peak RSS across all 4 native engines (`bun-polars`, `nodejs-polars`, `python-polars`, `duckdb`).
-  - Added independent `@cosmkiwi/edge-spatial-wasm` (`04-edge-wasm.ts`) benchmarks measuring single-threaded `wasm32` CSR `.graph.bin` deserialization (`1.1 ms` for 100k edges / 1.7 MB), network tracing (`22.0 ms`), and point-in-polygon (`10.2 ms` for 50k × 100 zones) well within Cloudflare Workers bundle/memory budgets.
+- **Programmatic Benchmarks, Isolated Peak RSS & Independent WASM Benchmarks:**
+  - Upgraded `benchmarks/` to report 10-repetition medians (`BENCH_RUNS`), mean, min, p95, max, cold-start latency, and isolated per-process Peak RSS (`benchmarks/memory-profile.ts`) across all 4 native engines (`bun-polars`, `nodejs-polars`, `python-polars`, `duckdb`).
+  - Added `benchmarks/generate-report.ts` to deterministically generate `BENCHMARKS.md` and sync the `README.md` table from `benchmarks/results/latest.json` (`bun run benchmarks:verify-report`).
+  - Added independent `@cosmkiwi/edge-spatial-wasm` (`04-edge-wasm.ts`) benchmarks measuring single-threaded `wasm32` CSR `.graph.bin` deserialization (`1.1 ms` for 100k edges / 1.7 MB), network tracing (`21.9 ms`), and point-in-polygon (`10.4 ms` for 50k × 100 zones).
+- **Columnar DX, Packaging & Docs (`0.2.0` / `0.2.1`):**
+  - Added `df.toColumnar()`, `StringView` / `BinaryView` (with `equals(a, b)` and `byteAt(i)` for zero-string-decoding sorted-run packing), zero-scan `LazyFrame.columns` / `schema` / `schemaFields`, and `CsvOptions.allStrings` (`inferSchemaLength: 0` alias) for dirty raw CSV staging.
+  - Added `NodeNext` ESM `dist/*.js` + `dist/*.d.ts` build (`bun run build:ts`) and tag-as-source-of-truth stamping in `.github/workflows/release.yml`.
+  - Added task-oriented Markdown guides (`docs/*.md`), `llms.txt` / `llms-full.txt` generation (`bun run docs:llms`), and repo-root `AGENTS.md`.
 
 ---
 
-## `0.2.x` — Spatial Completeness & SQL Ergonomics (Priority 2)
+## `0.2.x` — Spatial Completeness & SQL Ergonomics (Next)
 
 - **Spatial Proximity, Centroids & Geometry Prep (`cosmkiwi-spatial-core`, native + `wasm32`):**
   - Zero new crate dependencies (`geo`, `rstar`, `wkb_io`), compiling cleanly to both multi-threaded native `bun:ffi` (`rayon`) and single-threaded `wasm32`:
@@ -56,10 +60,11 @@ Make the existing FFI, SQL, and spatial foundations boringly reliable under conc
     - `PointIndex` (`fromCoords` / `fromWkb`, `nearest`, `withinTolerance`) — point-to-nearest-point and radius lookups via `rstar` for reverse-geocoding and point-enrichment workloads.
     - `LineIndex` (`fromWkb` / `fromParquetCached`, `nearest`, `withinTolerance`) — point-to-nearest-line and corridor/buffer searches returning flat TypedArrays / CSR pair tables (`line_id`, `distance_m`, snapped `snap_x`/`snap_y`, and `0.0..1.0` linear-referencing `fraction`), plus direct snapping of external point demands onto `NetworkGraph` edges.
     - General entity-graph ergonomics on `NetworkGraph.fromEdges()`: optional edge weights (defaulting to unit weight `1.0` for hop-only / non-GIS entity, k-NN, and contagion graphs).
-- **Native Scalar Helpers, Lazy I/O & Columnar Ingestion Parity:**
+- **Native Scalar Helpers, Lazy I/O & Columnar Ergonomics:**
   - Expand `withUnixDate()` to handle mixed numeric epoch-ms (including `0`), numeric strings, ISO-8601 strings, and nulls/blanks across `YYYYMMDD` (`UInt32` & `Utf8`), `(year << 4) | month` (`UInt16`), and `year`-only (`UInt16`).
   - Add packed binary & UTF-8 column ingestion (`{ offsets: Uint32Array, data: Uint8Array, validity?: Uint8Array, isUtf8?: boolean }`) to `DataFrame.fromColumns()` for zero-row-object WKB and large-text ingestion.
-  - Add file-backed `LazyFrame.scanNdjson(path)` (`LazyJsonLineReader`, zero new features) and an `allStrings?: boolean` convenience alias (`inferSchemaLength: 0`) on `scanCsv()` / `readCsv()` for dirty raw CSV staging.
+  - Add file-backed `LazyFrame.scanNdjson(path)` (`LazyJsonLineReader`, zero new features).
+  - Add typed column-extractor shortcuts (e.g. `df.getStringView(name)`, `df.getBinaryView(name)`, and typed numeric accessors) to reduce manual casts when extracting columnar buffers.
 - **Polars 2.2 SQL Enhancements (`COPY TO`, `PIVOT`, Views/Macros):**
   - Contract tests for `COPY (...) TO`, `PIVOT`, and SQL views/macros.
 - **Additional Streaming Sinks:**
