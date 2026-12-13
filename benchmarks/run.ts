@@ -15,7 +15,11 @@ import { runBoundaryFfiSuite } from "./suites/02-boundary-ffi";
 import { runSpatialGraphSuite } from "./suites/03-spatial-graph";
 import { runEdgeWasmSuite } from "./suites/04-edge-wasm";
 import { runIsolatedMemoryProfile } from "./memory-profile";
-import { renderBenchmarksMarkdown, type BenchmarkReportJson } from "./generate-report";
+import {
+  injectReadmeSummary,
+  renderBenchmarksMarkdown,
+  type BenchmarkReportJson,
+} from "./generate-report";
 
 const workspaceRoot = resolve(BENCH_DIR, "..");
 const libName =
@@ -120,10 +124,11 @@ for (const [benchName, entries] of grouped) {
 }
 
 const cpuList = cpus();
+const detectedSha = process.env.BENCH_GIT_SHA ?? runCmdText(["git", "rev-parse", "--short", "HEAD"]);
 const reportJson: BenchmarkReportJson = {
   schemaVersion: 1,
   timestamp: new Date().toISOString(),
-  gitSha: runCmdText(["git", "rev-parse", "--short", "HEAD"]),
+  gitSha: detectedSha,
   packageVersion: nativeVersion(),
   environment: {
     platform: `${process.platform}-${process.arch}`,
@@ -161,8 +166,17 @@ const markdown = renderBenchmarksMarkdown(reportJson);
 const rootBenchMd = join(workspaceRoot, "BENCHMARKS.md");
 writeFileSync(rootBenchMd, markdown, "utf8");
 
+const rootReadme = join(workspaceRoot, "README.md");
+if (existsSync(rootReadme)) {
+  const updatedReadme = injectReadmeSummary(
+    readFileSync(rootReadme, "utf8").replace(/\r\n/g, "\n"),
+    reportJson,
+  );
+  writeFileSync(rootReadme, updatedReadme, "utf8");
+}
+
 console.log(`\n${markdown}`);
-console.log(`Saved JSON baseline to ${jsonOutPath} and report to ${rootBenchMd}`);
+console.log(`Saved JSON baseline to ${jsonOutPath}, regenerated ${rootBenchMd}, and synced ${rootReadme}`);
 
 if (parityErrors.length > 0) {
   console.error("\nParity mismatches detected:");

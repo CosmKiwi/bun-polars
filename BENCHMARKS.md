@@ -6,12 +6,42 @@ Programmatically generated from [`benchmarks/results/latest.json`](./benchmarks/
 
 ## Environment & Methodology
 
-- **Package Version:** `@cosmkiwi/bun-polars@0.2.0-alpha.1` (commit `unknown`)
+- **Package Version:** `@cosmkiwi/bun-polars@0.2.0-alpha.1` (commit `c372751`)
 - **Hardware / OS:** AMD Ryzen 7 5825U with Radeon Graphics (16 logical cores, 28 GB RAM) on `linux-x64`
 - **Toolchains:** Bun `1.4.5` · Rust `1.100.0 (0ef1bc386 2026-11-09)` · Native build: `release` (`mimalloc`)
 - **Engine Versions:** `bun-polars` (Rust Polars `py-2.2.0`) · `@cosmkiwi/edge-spatial-wasm` `0.1.0-alpha.2` · `nodejs-polars` `0.26.2` · `python-polars` `2.2.0` · `duckdb` `2.0.1`
-- **Timing Protocol:** 2 warmup runs + 10 timed runs per benchmark. `Median`, `Mean`, `Min`, `p95`, and `Max` are computed strictly from the timed runs; `Cold` records the first warmup execution.
+- **Timing Protocol:** 2 warmup runs + 10 timed runs per benchmark. `Median`, `Mean`, `Min`, `p95`, and `Max` are computed strictly from the timed runs using nearest-rank percentiles (`ceil(p / 100 * N) - 1`; at `N = 10`, `p95` equals the maximum observation—set `BENCH_RUNS=30`+ for finer tail distributions). `Cold` records the first warmup execution.
 - **Parity Gate:** 100% row-count and checksum parity verified across comparable engines.
+
+---
+
+## Executive Summary (Pivoted)
+
+Measured on `linux-x64` (AMD Ryzen 7 5825U with Radeon Graphics, 16 threads, Bun `1.4.5`, `release` with `mimalloc`, 2 warmup + 10 timed runs, commit `c372751`):
+
+- **Versions:** `@cosmkiwi/bun-polars@0.2.0-alpha.1` (Rust Polars `py-2.2.0`) · `@cosmkiwi/edge-spatial-wasm` `0.1.0-alpha.2` · `nodejs-polars` `0.26.2` · `python-polars` `2.2.0` · `duckdb` `2.0.1`
+
+| Benchmark | `@cosmkiwi/bun-polars` | `nodejs-polars` / JS | Python Polars | DuckDB |
+| :--- | ---: | ---: | ---: | ---: |
+| **Q1: Scan + Filter + Agg (6M lineitem)** | **23.0 ms** | 41.5 ms | 22.2 ms | 29.3 ms |
+| **Q2: High-Card GroupBy (200k keys)** | **133.3 ms** | 161.7 ms | 126.2 ms | 110.9 ms |
+| **Q3: 3-Way Join + GroupBy (TPC-H)** | **58.5 ms** · 461 MB isolated peak RSS | 168.5 ms | 148.5 ms · 479 MB isolated peak RSS | 69.0 ms · 392 MB isolated peak RSS |
+| **Q4: Filter → Zstd Parquet Sink (1.7M)** | **133.9 ms** · 430 MB isolated peak RSS | 324.1 ms | 123.9 ms | 181.0 ms |
+| **B1: Extract 1.5M `f64` + UTF-8 to JS** | **40.6 ms** · 197 MB isolated peak RSS | 186.6 ms (`toArray`) / 729.5 ms (`toRecords`, 710 MB isolated peak RSS) | — | — |
+| **B2: Extract 250k `f64` + WKB Binary** | **12.0 ms** | Unsupported | — | — |
+| **S1: Point-in-Polygon (250k × 100)** | **15.1 ms** (`rstar`) · 87 MB isolated peak RSS | 48.2 ms (JS ray-cast) | — | 196.6 ms (`spatial`) |
+| **S2: Line-to-Polygon Clip (50k × 100)** | **37.2 ms** (`geo`) | — | — | — |
+| **S3: Network Trace + Flow + CSR (100k)** | **23.4 ms** (`petgraph`) | 7.4 ms (JS BFS only) | — | — |
+
+_Note: Memory figures above are isolated per-process peak RSS (whole MB). `—` indicates no comparable benchmark was run for that engine. On `S3`, `JS BFS only` performs unweighted reachability whereas `bun-polars` builds the graph, traces via Dijkstra, accumulates flow, and serializes a 1.7 MB `.graph.bin` CSR buffer._
+
+**Independent `@cosmkiwi/edge-spatial-wasm` (`wasm32` single-threaded, ~657 KB raw / ~369 KB packaged):**
+
+| WASM Benchmark | Median (ms) | p95 (ms) | Cold (ms) |
+| :--- | ---: | ---: | ---: |
+| **W1: CSR `.graph.bin` Deserialize (100k edges / 1.7 MB)** | **1.1** | 1.1 | 5.4 |
+| **W2: Network Trace (100k edges)** | **21.9** | 23.0 | 36.1 |
+| **W3: Point-in-Polygon (50k × 100 zones)** | **10.4** | 10.5 | 15.0 |
 
 ---
 
@@ -49,7 +79,7 @@ Compares bulk columnar `TypedArray` / packed binary transfer (single `memcpy`, z
 
 ## 3. Small-Query Dispatch Microbenchmark (`B3`)
 
-Measures 1,000 tiny 75-row query dispatches. Under Polars 2.x's default streaming engine, per-query streaming pipeline setup adds ~250 µs/query; for latency-sensitive tiny queries, pass `collect({ engine: "in-memory" })`.
+Measures 1,000 tiny 75-row query dispatches (not representative of large analytical workloads). `bun-polars` executes on Polars 2.x's default streaming engine (~250 µs/query pipeline setup) while `nodejs-polars` runs Polars 1.x's in-memory engine (~100 µs/query). For latency-sensitive tiny queries in `bun-polars`, use `collect({ engine: "in-memory" })`.
 
 | Benchmark | Engine | Median (ms) | Mean (ms) | Min (ms) | p95 (ms) | Max (ms) | Cold (ms) | Rows | Parity |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
@@ -57,6 +87,8 @@ Measures 1,000 tiny 75-row query dispatches. Under Polars 2.x's default streamin
 | B3: 1,000x small query dispatch | bun-polars | **250.6** | 251.1 | 249.2 | 256.2 | 256.2 | 255.4 | 75,500 | PASS |
 
 ## 4. Native Geospatial & Network (`S1`–`S3`)
+
+_Note on `S3` scope:_ `JS baseline (BFS)` runs unweighted BFS reachability only, whereas `bun-polars (Rust petgraph)` performs graph construction, Dijkstra trace, reverse-topological flow accumulation, and `.graph.bin` (1.7 MB CSR) binary serialization.
 
 | Benchmark | Engine | Median (ms) | Mean (ms) | Min (ms) | p95 (ms) | Max (ms) | Cold (ms) | Rows | Parity |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
@@ -83,13 +115,13 @@ Each row executes in a **fresh isolated subprocess** so large allocations in one
 
 | Workload | Engine | Cold Wall (ms) | Isolated Peak RSS (MB) | JS Heap (MB) | Native / Other RSS (MB) |
 | :--- | :--- | ---: | ---: | ---: | ---: |
-| Q3: 3-Way Join + GroupBy | bun-polars | 181.9 | **460.8** | 1.3 | 459.5 |
-| Q3: 3-Way Join + GroupBy | python-polars | 225.6 | **478.7** | 0.0 | 478.7 |
-| Q3: 3-Way Join + GroupBy | duckdb | 186.8 | **391.8** | 0.0 | 391.8 |
-| Q4: Filter -> Zstd Sink | bun-polars | 224.9 | **429.6** | 1.3 | 428.3 |
-| B1: Extract 1.5M f64 + UTF-8 | bun-polars | 69.9 | **196.5** | 35.3 | 161.2 |
-| B1: Extract 1.5M f64 + UTF-8 | nodejs-polars (toRecords) | 746.5 | **709.7** | 47.5 | 662.2 |
-| S1: Point-in-Polygon (250k x 100) | bun-polars (rstar) | 23.7 | **86.6** | 1.3 | 85.3 |
+| Q3: 3-Way Join + GroupBy | bun-polars | 181.9 | **461** | 1 | 460 |
+| Q3: 3-Way Join + GroupBy | python-polars | 225.6 | **479** | 0 | 479 |
+| Q3: 3-Way Join + GroupBy | duckdb | 186.8 | **392** | 0 | 392 |
+| Q4: Filter -> Zstd Sink | bun-polars | 224.9 | **430** | 1 | 428 |
+| B1: Extract 1.5M f64 + UTF-8 | bun-polars | 69.9 | **197** | 35 | 161 |
+| B1: Extract 1.5M f64 + UTF-8 | nodejs-polars (toRecords) | 746.5 | **710** | 48 | 662 |
+| S1: Point-in-Polygon (250k x 100) | bun-polars (rstar) | 23.7 | **87** | 1 | 85 |
 
 ---
 
