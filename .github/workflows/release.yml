@@ -41,7 +41,12 @@ jobs:
             VER="${GITHUB_REF_NAME#v}"
             DRY="false"
           fi
-          echo "version=${VER#v}" >> "$GITHUB_OUTPUT"
+          CLEAN_VER="${VER#v}"
+          if [[ ! "$CLEAN_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid semver release version: $CLEAN_VER" >&2
+            exit 1
+          fi
+          echo "version=${CLEAN_VER}" >> "$GITHUB_OUTPUT"
           echo "dry_run=${DRY}" >> "$GITHUB_OUTPUT"
 
   build-native:
@@ -90,6 +95,9 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
 
+      - name: Stamp release version into workspace
+        run: bun scripts/bump-version.ts ${{ needs.resolve-version.outputs.version }}
+
       - name: Build bun-polars-ffi (${{ matrix.target }})
         run: cargo build --release -p bun-polars-ffi --target ${{ matrix.target }}
 
@@ -131,6 +139,9 @@ jobs:
           WB_VER=$(awk '/name = "wasm-bindgen"/{f=1} f && /version =/{gsub(/"/,"",$3); print $3; exit}' Cargo.lock)
           echo "Installing wasm-bindgen-cli@${WB_VER}"
           cargo install --locked wasm-bindgen-cli --version "$WB_VER"
+
+      - name: Stamp release version into workspace
+        run: bun scripts/bump-version.ts ${{ needs.resolve-version.outputs.version }}
 
       - name: Build edge-spatial-wasm (wasm32-unknown-unknown)
         run: cargo build --release -p edge-spatial-wasm --target wasm32-unknown-unknown
