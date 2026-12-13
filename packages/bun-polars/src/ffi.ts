@@ -189,6 +189,18 @@ const FFI_SYMBOLS = {
     args: [FFIType.u64, FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64],
     returns: FFIType.u64,
   },
+  bp_sql_execute_with_opts: {
+    args: [
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+    ],
+    returns: FFIType.u64,
+  },
   bp_df_with_hash64: {
     args: [FFIType.u64, FFIType.ptr, FFIType.u64],
     returns: FFIType.u64,

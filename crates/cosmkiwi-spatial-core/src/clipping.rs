@@ -139,17 +139,21 @@ fn allocate_single_line(
     }
 
     // Fast path: wholly contained inside a single candidate polygon (~80-90% of segments).
-    for &c_idx in &candidates {
-        let entry = &index.polygons[c_idx];
-        if entry.poly.contains(&mls) {
-            return vec![LineAllocationRow {
-                row_idx,
-                poly_id: Some(entry.id.clone()),
-                allocated_m: total_m,
-                share: 1.0,
-                clipped_wkb: (opts.mode == AllocationMode::Clipped)
-                    .then(|| encode_wkb(&Geometry::MultiLineString(mls))),
-            }];
+    // Only short-circuit when there is a single candidate or `BoundaryMode::First` so
+    // overlapping polygons are deterministically split (`Split`) or retained (`AllowOverlap`).
+    if candidates.len() == 1 || opts.boundary_mode == BoundaryMode::First {
+        for &c_idx in &candidates {
+            let entry = &index.polygons[c_idx];
+            if entry.poly.contains(&mls) {
+                return vec![LineAllocationRow {
+                    row_idx,
+                    poly_id: Some(entry.id.clone()),
+                    allocated_m: total_m,
+                    share: 1.0,
+                    clipped_wkb: (opts.mode == AllocationMode::Clipped)
+                        .then(|| encode_wkb(&Geometry::MultiLineString(mls))),
+                }];
+            }
         }
     }
 
@@ -385,5 +389,124 @@ mod tests {
                 .iter()
                 .any(|r| r.poly_id.is_none() && (r.share - 0.25).abs() < 1e-6)
         );
+    }
+
+    #[test]
+    fn conservation_holds_for_multipart_degenerate_overlapping_and_shared_border_lines() {
+        // Two overlapping polygons: A=[0..10, 0..10], B=[5..15, 0..10]
+        let poly_a = polygon![
+            (x: 0.0, y: 0.0), (x: 10.0, y: 0.0), (x: 10.0, y: 10.0), (x: 0.0, y: 10.0), (x: 0.0, y: 0.0)
+        ];
+        let poly_b = polygon![
+            (x: 5.0, y: 0.0), (x: 15.0, y: 0.0), (x: 15.0, y: 10.0), (x: 5.0, y: 10.0), (x: 5.0, y: 0.0)
+        ];
+        let wkb_a = encode_wkb(&Geometry::Polygon(poly_a));
+        let wkb_b = encode_wkb(&Geometry::Polygon(poly_b));
+        let idx = SpatialIndex::from_wkb(
+            vec!["A".to_string(), "B".to_string()],
+            &[Some(wkb_a.as_slice()), Some(wkb_b.as_slice())],
+        )
+        .unwrap();
+
+        // 0: Line wholly inside overlap [6..9] (length 3.0)
+        let overlap_line = encode_wkb(&Geometry::LineString(LineString::from(vec![
+            (6.0, 5.0),
+            (9.0, 5.0),
+        ])));
+        // 1: Multipart MultiLineString spanning A, overlap, B, and outside (length 4 + 10 = 14.0)
+        let multipart = encode_wkb(&Geometry::MultiLineString(MultiLineString::new(vec![
+            LineString::from(vec![(1.0, 2.0), (5.0, 2.0)]),
+            LineString::from(vec![(10.0, 2.0), (20.0, 2.0)]),
+        ])));
+        // 2: Zero-length degenerate line (must emit 0 rows cleanly)
+        let zero_len = encode_wkb(&Geometry::LineString(LineString::from(vec![
+            (5.0, 5.0),
+            (5.0, 5.0),
+        ])));
+        // 3: Completely outside line (length 5.0 -> 100% unallocated)
+        let outside = encode_wkb(&Geometry::LineString(LineString::from(vec![
+            (20.0, 5.0),
+            (25.0, 5.0),
+        ])));
+
+        let inputs = [
+            Some(overlap_line.as_slice()),
+            Some(multipart.as_slice()),
+            Some(zero_len.as_slice()),
+            Some(outside.as_slice()),
+            None,
+        ];
+        let expected_totals = [(0u32, 3.0f64), (1u32, 14.0f64), (3u32, 5.0f64)];
+
+        // BoundaryMode::Split -> exact conservation for all non-degenerate rows; 50/50 on overlap
+        let split_rows = allocate_lines_to_polygons(
+            &idx,
+            &inputs,
+            AllocateOpts {
+                mode: AllocationMode::Weights,
+                boundary_mode: BoundaryMode::Split,
+                include_unallocated: true,
+                crs: CrsMode::Projected,
+            },
+        )
+        .unwrap();
+        assert!(split_rows.iter().all(|r| r.row_idx != 2 && r.row_idx != 4));
+        for (row_idx, expected_m) in expected_totals {
+            let group: Vec<&LineAllocationRow> =
+                split_rows.iter().filter(|r| r.row_idx == row_idx).collect();
+            let sum_m: f64 = group.iter().map(|r| r.allocated_m).sum();
+            let sum_share: f64 = group.iter().map(|r| r.share).sum();
+            assert!(
+                (sum_m - expected_m).abs() < 1e-6,
+                "Split conservation failed for row {row_idx}: {sum_m} vs {expected_m}"
+            );
+            assert!((sum_share - 1.0).abs() < 1e-6);
+        }
+        // Row 0 in overlap must split 50/50 between A and B
+        let r0: Vec<&LineAllocationRow> = split_rows.iter().filter(|r| r.row_idx == 0).collect();
+        assert_eq!(r0.len(), 2);
+        assert!((r0[0].share - 0.5).abs() < 1e-6);
+        assert!((r0[1].share - 0.5).abs() < 1e-6);
+
+        // BoundaryMode::First -> exact conservation, row 0 deterministically assigned 100% to A
+        let first_rows = allocate_lines_to_polygons(
+            &idx,
+            &inputs,
+            AllocateOpts {
+                mode: AllocationMode::Weights,
+                boundary_mode: BoundaryMode::First,
+                include_unallocated: true,
+                crs: CrsMode::Projected,
+            },
+        )
+        .unwrap();
+        for (row_idx, expected_m) in expected_totals {
+            let sum_m: f64 = first_rows
+                .iter()
+                .filter(|r| r.row_idx == row_idx)
+                .map(|r| r.allocated_m)
+                .sum();
+            assert!((sum_m - expected_m).abs() < 1e-6);
+        }
+        let f0: Vec<&LineAllocationRow> = first_rows.iter().filter(|r| r.row_idx == 0).collect();
+        assert_eq!(f0.len(), 1);
+        assert_eq!(f0[0].poly_id.as_deref(), Some("A"));
+        assert!((f0[0].share - 1.0).abs() < 1e-6);
+
+        // BoundaryMode::AllowOverlap -> row 0 intentionally counted in both A (1.0) and B (1.0)
+        let overlap_rows = allocate_lines_to_polygons(
+            &idx,
+            &[Some(overlap_line.as_slice())],
+            AllocateOpts {
+                mode: AllocationMode::Weights,
+                boundary_mode: BoundaryMode::AllowOverlap,
+                include_unallocated: true,
+                crs: CrsMode::Projected,
+            },
+        )
+        .unwrap();
+        assert_eq!(overlap_rows.len(), 2);
+        let sum_overlap_share: f64 = overlap_rows.iter().map(|r| r.share).sum();
+        assert!((sum_overlap_share - 2.0).abs() < 1e-6);
     }
 }

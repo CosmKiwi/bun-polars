@@ -59,7 +59,7 @@ import { DataFrame, SpatialIndex, NetworkGraph } from "@cosmkiwi/bun-polars";
 **Strongest fit:**
 - **Bun ETL & binary packers:** Reading Parquet/CSV/NDJSON/Arrow IPC, transforming via Polars SQL, and extracting `toTypedArray()` / `toBinaryBuffers()` without materializing millions of JS row objects.
 - **Geospatial & network pipelines:** Point-in-polygon (`rstar`), non-destructive line-to-polygon allocation/clipping (`geo`), polygon triangulation (`earcutr`), and directed/undirected graph tracing, flow accumulation, and A* routing (`petgraph` + `.graph.bin` CSR).
-- **Edge & browser spatial/graph queries:** Running the same pure-Rust spatial/network core in Cloudflare Workers or browsers via `@cosmkiwi/edge-spatial-wasm` (~369 KB packaged, single-threaded, zero `SharedArrayBuffer` / COOP-COEP requirement).
+- **Edge & browser spatial/graph queries:** Running the same pure-Rust spatial/network core in Cloudflare Workers or browsers via `@cosmkiwi/edge-spatial-wasm` (~657 KB raw `.wasm` / ~369 KB packaged npm artifact, single-threaded, zero `SharedArrayBuffer` / COOP-COEP requirement).
 
 **When another local/edge tool is a better fit:**
 
@@ -70,25 +70,30 @@ import { DataFrame, SpatialIndex, NetworkGraph } from "@cosmkiwi/bun-polars";
 | **Python Polars** | You are working in Python notebooks / ML workflows (`scikit-learn`, PyTorch, PyArrow) or rely on Polars' full Python expression-builder API. |
 | **`nodejs-polars`** | You are running on **Node.js** (not Bun) and need an N-API DataFrame binding with expression-builder chaining rather than Polars SQL. |
 
-## Benchmarks (TPC-H SF1 & WKB Spatial)
+## Benchmarks (TPC-H SF1, WKB Spatial & Edge WASM)
 
-Measured on `linux-x64` (AMD Ryzen 7 5825U, 16 threads, Bun `1.4.5`, `bun-polars-ffi --release` with `mimalloc`, 100% row/checksum parity verified across all 4 engines — see [benchmarks/README.md](./benchmarks/README.md) to reproduce):
+Measured on `linux-x64` (AMD Ryzen 7 5825U, 16 threads, Bun `1.4.5`, `bun-polars-ffi --release` with `mimalloc`, **2 warmup + 10 timed runs**, 100% row/checksum parity verified across all engines — see [benchmarks/README.md](./benchmarks/README.md) to reproduce):
 
-- **Versions:** `@cosmkiwi/bun-polars` (Rust Polars `py-2.2.0`) · `nodejs-polars` `0.26.2` · `python-polars` `2.2.0` · `duckdb` `2.0.1`
+- **Versions:** `@cosmkiwi/bun-polars` (Rust Polars `py-2.2.0`) · `@cosmkiwi/edge-spatial-wasm` (`wasm32`) · `nodejs-polars` `0.26.2` · `python-polars` `2.2.0` · `duckdb` `2.0.1`
 
-| Benchmark                                       |   `@cosmkiwi/bun-polars` |                               `nodejs-polars` | Python Polars |               DuckDB |
-| :---------------------------------------------- | -----------------------: | --------------------------------------------: | ------------: | -------------------: |
-| **Q1: Scan + Filter + Agg (6M lineitem)**       |              **22.8 ms** |                                       40.8 ms |       21.8 ms |              28.6 ms |
-| **Q2: High-Card GroupBy (200k keys)**           |             **140.0 ms** |                                      163.1 ms |      128.2 ms |             108.0 ms |
-| **Q3: 3-Way Join + GroupBy (TPC-H)**            |              **58.8 ms** |                                      170.2 ms |      154.1 ms |              66.8 ms |
-| **Q4: Filter → Zstd Parquet Sink (1.7M rows)**  |             **198.5 ms** |                                      311.8 ms |      128.8 ms |             165.9 ms |
-| **B1: Extract 1.5M `f64` + UTF-8 to JS**        |              **52.2 ms** | 182.6 ms (`toArray`) / 2,378 ms (`toRecords`) |             — |                    — |
-| **B2: Extract 250k `f64` + WKB Binary**         |              **13.2 ms** |                                             — |             — |                    — |
-| **S1: Point-in-Polygon (250k × 100 zones)**     |    **16.7 ms** (`rstar`) |                         46.4 ms (JS ray-cast) |             — | 201.9 ms (`spatial`) |
-| **S2: Line-to-Polygon Clip (50k × 100 zones)**  |      **52.7 ms** (`geo`) |                                             — |             — |                    — |
-| **S3: Network Trace + Flow + CSR (100k edges)** | **23.5 ms** (`petgraph`) |                                             — |             — |                    — |
+| Benchmark                                       |   `@cosmkiwi/bun-polars` (med / p95) |                              `nodejs-polars` | Python Polars |               DuckDB |
+| :---------------------------------------------- | -----------------------------------: | -------------------------------------------: | ------------: | -------------------: |
+| **Q1: Scan + Filter + Agg (6M lineitem)**       |              **21.3 ms** / `23.5 ms` |                                      38.7 ms |       21.9 ms |              30.5 ms |
+| **Q2: High-Card GroupBy (200k keys)**           |             **128.2 ms** / `146.5 ms` |                                     159.1 ms |      128.0 ms |             108.5 ms |
+| **Q3: 3-Way Join + GroupBy (TPC-H)**            |              **58.0 ms** / `59.6 ms` |                                     165.9 ms |      147.3 ms |              69.8 ms |
+| **Q4: Filter → Zstd Parquet Sink (1.7M rows)**  |             **136.8 ms** / `202.3 ms` |                                     317.3 ms |      122.6 ms |             177.0 ms |
+| **B1: Extract 1.5M `f64` + UTF-8 to JS**        |              **39.4 ms** / `47.8 ms` | 184.8 ms (`toArray`) / 708.2 ms (`toRecords`) |             — |                    — |
+| **B2: Extract 250k `f64` + WKB Binary**         |              **13.5 ms** / `35.4 ms` |                                            — |             — |                    — |
+| **S1: Point-in-Polygon (250k × 100 zones)**     |    **15.6 ms** / `16.8 ms` (`rstar`) |                        49.7 ms (JS ray-cast) |             — | 190.3 ms (`spatial`) |
+| **S2: Line-to-Polygon Clip (50k × 100 zones)**  |      **36.6 ms** / `42.8 ms` (`geo`) |                                            — |             — |                    — |
+| **S3: Network Trace + Flow + CSR (100k edges)** | **22.1 ms** / `30.2 ms` (`petgraph`) |                                            — |             — |                    — |
 
-_(Median wall-clock times; also verified with 100% test and 4-engine parity pass on `win32-x64` and `linux-arm64`. Expanded p95, peak RSS, and independent `edge-spatial-wasm` benchmarks are tracked in [ROADMAP.md](https://github.com/CosmKiwi/bun-polars/blob/main/ROADMAP.md).)_
+**Independent `@cosmkiwi/edge-spatial-wasm` (`wasm32` single-threaded, 369 KB packaged):**
+- **W1: CSR `.graph.bin` Deserialize (100k edges / 1.7 MB):** **1.1 ms** median (`1.1 ms` p95, `5.4 ms` cold)
+- **W2: Network Trace (100k edges):** **22.0 ms** median (`23.0 ms` p95, `35.0 ms` cold)
+- **W3: Point-in-Polygon (50k points × 100 zones):** **10.2 ms** median (`10.4 ms` p95, `14.8 ms` cold)
+
+_(Full cold-start and peak-RSS columns are written to `benchmarks/results/latest.md` by `bun benchmarks/run.ts`; also verified with 100% test and parity pass on `win32-x64` and `linux-arm64`.)_
 
 ## Development & Verification
 

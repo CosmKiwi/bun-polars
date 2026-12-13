@@ -24,21 +24,24 @@ This document tracks the current `0.1.x` baseline and planned work for `@cosmkiw
 
 Make the existing FFI, SQL, and spatial foundations boringly reliable under concurrent and hostile workloads before adding new API surface:
 
-- **`Arc`-Backed Handle Registry & Concurrent Disposal Semantics:**
-  - Refactor `HandleEntry` in `crates/bun-polars-ffi/src/registry.rs` to hold `Arc<NativeResource>` (with per-resource synchronization for mutable `DataFrame` operations) so operations acquire an `Arc` clone and release the global `SlotMap` lock immediately before executing.
-  - Enforce deterministic concurrent semantics: `dispose()` removes the generational handle immediately (blocking all subsequent acquisitions via that handle), while any operation that already acquired a resource reference completes safely without racing or blocking.
-- **FFI Lifecycle & Concurrency Stress-Test Suite:**
-  - Dedicated stress suite covering repeated allocation/disposal loops, stale handles, double disposal, concurrent multi-Worker reads, `dispose()` racing against active operations, panic recovery across FFI, large-payload UTF-8 `toBinaryBuffers()` / `iterBatches()` transfers, and long-running Bun `Worker` RSS behavior.
-- **Fail-Closed SQL AST Policy & Normalization Pass (`sqlparser::visitor::VisitorMut`):**
-  - Single zero-regex AST pass pinned to the exact `sqlparser` version and dialect used by `polars-sql` (preventing parser differentials) before `SQLContext::execute()` that **fails closed** on unrecognized or unsupported syntax/constructs when `{ allowFileScans: false }` is set—explicitly permitting `With` (CTEs), `JOIN`s, `Derived`, `Pivot`, and `Unpivot`, while blocking file-reading table functions (`TableFactor::Table { args: Some(_) }`, `TableFactor::Function`), `COPY`, and DDL/DML statements.
-  - Portable `Expr::Cast` type-alias canonicalization (`UINT8`→`UTINYINT`, `UINT16`→`USMALLINT`, `UINT32`→`UINTEGER`, `UINT64`→`UBIGINT`, `STRING`/`TEXT`→`VARCHAR`), native `$1` / `$param` bind parameters (`Value::Placeholder`), plus contract tests for `TRY_CAST` and double-quoted identifier preservation (`quote_style: Some('"')`).
+- **`Arc`-Backed Handle Registry & Concurrent Disposal Semantics** *(implemented on `dev`)*:
+  - Refactored `HandleEntry` in `crates/bun-polars-ffi/src/registry.rs` to store `Arc<NativeResource>` (with per-resource `RwLock<DataFrame>` for mutable `DataFrame` operations) so operations acquire an `Arc` clone and release the global `SlotMap` lock immediately before executing.
+  - Enforced and barrier-tested deterministic concurrent semantics: `dispose()` removes the generational handle immediately (blocking all subsequent acquisitions via that handle, even after slot reuse), while any in-flight operation completes safely on its `Arc` clone.
+- **FFI Lifecycle & Concurrency Stress-Test Suite** *(implemented on `dev`)*:
+  - Dedicated Rust barrier concurrency tests + Bun multi-Worker stress suite (`packages/bun-polars/test/memory/concurrency-stress.test.ts`) covering repeated allocation/disposal loops, stale handles, double disposal, concurrent multi-Worker SQL/Spatial/Network execution, `dispose()` racing against active reads/mutations, error recovery, large-payload UTF-8 `toBinaryBuffers()` / `iterBatches()`, and bounded RSS behavior.
+- **Fail-Closed SQL AST Policy & Normalization Pass (`sqlparser::visitor::VisitorMut`)** *(implemented on `dev`)*:
+  - Single zero-regex AST pass pinned to `sqlparser 0.63.0` (`polars-sql`'s exact version and `GenericDialect`) before `SQLContext::execute()`, exposed via `policy: "restricted"` (distinct from trusted default execution) that **fails closed** on unrecognized or unsupported syntax/constructs—explicitly permitting `With` (CTEs), `JOIN`s, `Derived`, `Pivot`, and `Unpivot`, while blocking file-reading table functions (`TableFactor::Table { args: Some(_) }`, `TableFactor::Function`), `COPY`, stacked queries, and DDL/DML statements.
+  - Portable `Expr::Cast` type-alias canonicalization (`UINT8`→`UTINYINT`, `UINT16`→`USMALLINT`, `UINT32`→`UINTEGER`, `UINT64`→`UBIGINT`, `STRING`/`TEXT`→`VARCHAR`), native `$1` / `$param` bind parameters (`Value::Placeholder`), plus contract tests for `TRY_CAST`, double-quoted identifier preservation (`quote_style: Some('"')`), and streaming `ORDER BY` + `sinkParquet()` byte-identical determinism.
   - Clearly document that SQL-level AST restrictions complement—and never replace—OS/container-level filesystem, network, and memory isolation for genuinely untrusted workloads.
-- **Spatial Allocation Conservation & Determinism Verification:**
-  - Property and regression tests proving metric conservation ($\sum \text{allocated} + \text{unallocated} = L_{\text{total}}$ within documented floating-point tolerance) across multipart geometries, zero-length/degenerate lines, invalid geometries, overlapping polygons, and shared polygon boundaries (`boundaryMode: "split" | "first" | "allow_overlap"`).
-  - Content-hash determinism contract test verifying that explicit `ORDER BY` + `writeParquet()` / `sinkParquet()` produces bit-identical output after streaming `JOIN` / `GROUP BY`.
-- **Benchmark Rigor & Independent WASM Benchmarks:**
-  - Upgrade `benchmarks/` to report 10–20 repetition medians, p95 latency, cold vs. warmed runs, and peak RSS across multiple dataset scales (including 10M–50M row out-of-core spilling `GROUP BY` and wide-key `FULL OUTER JOIN` → `sinkParquet()` tests on constrained ARM SBCs and cgroup-limited Docker containers).
-  - Add independent `@cosmkiwi/edge-spatial-wasm` benchmarks measuring WASM load, `.graph.bin` CSR deserialization, point-in-polygon, and tracing against Cloudflare Workers bundle/memory budgets (single-threaded, zero `SharedArrayBuffer` / COOP-COEP requirement).
+- **Spatial Allocation Conservation & Determinism Verification** *(implemented on `dev`)*:
+  - Hardened overlapping-polygon fast-path determinism in `clipping.rs` and added conservation property tests proving $\sum \text{allocated} + \text{unallocated} = L_{\text{total}}$ (within `1e-6`) across multipart geometries, zero-length/degenerate lines, overlapping polygons, and all three boundary modes (`split` | `first` | `allow_overlap`).
+  - Content-hash determinism contract test verifying that explicit `ORDER BY` + `sinkParquet()` produces byte-identical output after streaming `JOIN`.
+- **Fuzzing & `.graph.bin` (`CKGR`) Binary Format Hardening** *(implemented on `dev`)*:
+  - Hardened `wkb_io.rs` against untrusted `u32::MAX` OOM allocation bombs (`validate_count` before `Vec::with_capacity`) and stack-overflow recursion (`MAX_WKB_DEPTH = 32`), plus 1,024 deterministic malformed-input fuzz tests.
+  - Hardened `NetworkGraph::from_csr_bytes` with checked integer arithmetic (safe on 32-bit `wasm32`), `row_ptr` endpoint validation, `col_idx < num_nodes` bounds validation, and finite non-negative weight checks, plus 500 deterministic CSR fuzz tests.
+- **Benchmark Rigor & Independent WASM Benchmarks** *(implemented on `dev`)*:
+  - Upgraded `benchmarks/` to report 10-repetition medians (`BENCH_RUNS`), p95 latency, cold-start latency, and peak RSS across all 4 native engines (`bun-polars`, `nodejs-polars`, `python-polars`, `duckdb`).
+  - Added independent `@cosmkiwi/edge-spatial-wasm` (`04-edge-wasm.ts`) benchmarks measuring single-threaded `wasm32` CSR `.graph.bin` deserialization (`1.1 ms` for 100k edges / 1.7 MB), network tracing (`22.0 ms`), and point-in-polygon (`10.2 ms` for 50k × 100 zones) well within Cloudflare Workers bundle/memory budgets.
 
 ---
 

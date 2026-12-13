@@ -11,6 +11,7 @@ use geo::{
 const EWKB_Z_FLAG: u32 = 0x8000_0000;
 const EWKB_M_FLAG: u32 = 0x4000_0000;
 const EWKB_SRID_FLAG: u32 = 0x2000_0000;
+const MAX_WKB_DEPTH: usize = 32;
 
 struct Cursor<'a> {
     bytes: &'a [u8],
@@ -20,6 +21,23 @@ struct Cursor<'a> {
 impl<'a> Cursor<'a> {
     fn new(bytes: &'a [u8]) -> Self {
         Self { bytes, pos: 0 }
+    }
+
+    fn remaining(&self) -> usize {
+        self.bytes.len().saturating_sub(self.pos)
+    }
+
+    fn validate_count(&self, count: usize, min_bytes_per_elem: usize) -> Result<(), String> {
+        let required = count
+            .checked_mul(min_bytes_per_elem)
+            .ok_or_else(|| format!("WKB element count overflow: {count}"))?;
+        if required > self.remaining() {
+            return Err(format!(
+                "truncated WKB payload: count {count} requires at least {required} bytes, only {} remaining",
+                self.remaining()
+            ));
+        }
+        Ok(())
     }
 
     fn read_u8(&mut self) -> Result<u8, String> {
@@ -68,6 +86,8 @@ impl<'a> Cursor<'a> {
 
     fn read_ring(&mut self, le: bool, extra_dims: usize) -> Result<LineString<f64>, String> {
         let n = self.read_u32(le)? as usize;
+        let coord_bytes = (2 + extra_dims) * 8;
+        self.validate_count(n, coord_bytes)?;
         let mut coords = Vec::with_capacity(n);
         for _ in 0..n {
             coords.push(self.read_coord(le, extra_dims)?);
@@ -80,6 +100,7 @@ impl<'a> Cursor<'a> {
         if num_rings == 0 {
             return Ok(Polygon::new(LineString::new(Vec::new()), Vec::new()));
         }
+        self.validate_count(num_rings, 4)?;
         let exterior = self.read_ring(le, extra_dims)?;
         let mut interiors = Vec::with_capacity(num_rings.saturating_sub(1));
         for _ in 1..num_rings {
@@ -88,7 +109,12 @@ impl<'a> Cursor<'a> {
         Ok(Polygon::new(exterior, interiors))
     }
 
-    fn read_geometry(&mut self) -> Result<Geometry<f64>, String> {
+    fn read_geometry(&mut self, depth: usize) -> Result<Geometry<f64>, String> {
+        if depth > MAX_WKB_DEPTH {
+            return Err(format!(
+                "WKB nesting depth exceeded limit ({MAX_WKB_DEPTH})"
+            ));
+        }
         let endian = self.read_u8()?;
         let le = match endian {
             1 => true,
@@ -135,9 +161,10 @@ impl<'a> Cursor<'a> {
             }
             4 => {
                 let n = self.read_u32(le)? as usize;
+                self.validate_count(n, 5)?;
                 let mut pts = Vec::with_capacity(n);
                 for _ in 0..n {
-                    match self.read_geometry()? {
+                    match self.read_geometry(depth + 1)? {
                         Geometry::Point(p) => pts.push(p),
                         other => {
                             return Err(format!("expected Point in MultiPoint, got {other:?}"));
@@ -148,9 +175,10 @@ impl<'a> Cursor<'a> {
             }
             5 => {
                 let n = self.read_u32(le)? as usize;
+                self.validate_count(n, 5)?;
                 let mut lines = Vec::with_capacity(n);
                 for _ in 0..n {
-                    match self.read_geometry()? {
+                    match self.read_geometry(depth + 1)? {
                         Geometry::LineString(l) => lines.push(l),
                         other => {
                             return Err(format!(
@@ -163,9 +191,10 @@ impl<'a> Cursor<'a> {
             }
             6 => {
                 let n = self.read_u32(le)? as usize;
+                self.validate_count(n, 5)?;
                 let mut polys = Vec::with_capacity(n);
                 for _ in 0..n {
-                    match self.read_geometry()? {
+                    match self.read_geometry(depth + 1)? {
                         Geometry::Polygon(p) => polys.push(p),
                         other => {
                             return Err(format!("expected Polygon in MultiPolygon, got {other:?}"));
@@ -176,9 +205,10 @@ impl<'a> Cursor<'a> {
             }
             7 => {
                 let n = self.read_u32(le)? as usize;
+                self.validate_count(n, 5)?;
                 let mut geoms = Vec::with_capacity(n);
                 for _ in 0..n {
-                    geoms.push(self.read_geometry()?);
+                    geoms.push(self.read_geometry(depth + 1)?);
                 }
                 Ok(Geometry::GeometryCollection(GeometryCollection::new_from(
                     geoms,
@@ -192,7 +222,7 @@ impl<'a> Cursor<'a> {
 /// Parses ISO WKB or PostGIS EWKB bytes into a 2D `geo::Geometry<f64>`.
 pub fn parse_wkb(bytes: &[u8]) -> Result<Geometry<f64>, String> {
     let mut cursor = Cursor::new(bytes);
-    cursor.read_geometry()
+    cursor.read_geometry(0)
 }
 
 fn write_coord(buf: &mut Vec<u8>, c: Coord<f64>) {
@@ -323,5 +353,66 @@ mod tests {
 
         let parsed = parse_wkb(&buf).unwrap();
         assert_eq!(parsed, Geometry::Point(Point::new(174.7762, -41.2865)));
+    }
+
+    #[test]
+    fn rejects_oom_bomb_counts_and_excessive_recursion_without_panicking() {
+        // Empty and truncated headers
+        assert!(parse_wkb(&[]).is_err());
+        assert!(parse_wkb(&[1, 1, 0]).is_err());
+        // Invalid endian byte
+        assert!(parse_wkb(&[9, 1, 0, 0, 0]).is_err());
+
+        // LineString with u32::MAX point count (OOM bomb if unchecked)
+        let mut oom_line = vec![1u8];
+        oom_line.extend_from_slice(&2u32.to_le_bytes());
+        oom_line.extend_from_slice(&u32::MAX.to_le_bytes());
+        assert!(parse_wkb(&oom_line).is_err());
+
+        // Polygon with u32::MAX ring count
+        let mut oom_poly = vec![1u8];
+        oom_poly.extend_from_slice(&3u32.to_le_bytes());
+        oom_poly.extend_from_slice(&u32::MAX.to_le_bytes());
+        assert!(parse_wkb(&oom_poly).is_err());
+
+        // MultiPoint with u32::MAX child count
+        let mut oom_mp = vec![1u8];
+        oom_mp.extend_from_slice(&4u32.to_le_bytes());
+        oom_mp.extend_from_slice(&u32::MAX.to_le_bytes());
+        assert!(parse_wkb(&oom_mp).is_err());
+
+        // 40-deep nested GeometryCollection exceeds MAX_WKB_DEPTH (32)
+        let mut deep = Vec::new();
+        for _ in 0..40 {
+            deep.push(1u8);
+            deep.extend_from_slice(&7u32.to_le_bytes());
+            deep.extend_from_slice(&1u32.to_le_bytes());
+        }
+        deep.push(1u8);
+        deep.extend_from_slice(&1u32.to_le_bytes());
+        deep.extend_from_slice(&0.0f64.to_le_bytes());
+        deep.extend_from_slice(&0.0f64.to_le_bytes());
+        assert!(parse_wkb(&deep).unwrap_err().contains("nesting depth"));
+    }
+
+    #[test]
+    fn fuzz_malformed_wkb_inputs_never_panic() {
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next_byte = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state & 0xFF) as u8
+        };
+
+        for len in 0..64 {
+            for _ in 0..16 {
+                let mut bytes: Vec<u8> = (0..len).map(|_| next_byte()).collect();
+                if !bytes.is_empty() {
+                    bytes[0] &= 1; // bias toward valid endian bytes to exercise deeper parser paths
+                }
+                let _ = parse_wkb(&bytes);
+            }
+        }
     }
 }

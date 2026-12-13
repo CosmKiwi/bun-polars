@@ -626,7 +626,17 @@ impl NetworkGraph {
         let num_edges = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
 
         let n_nodes = num_nodes as usize;
-        let expected_len = 16 + (n_nodes + 1) * 4 + num_edges * (4 + 8 + 1);
+        let row_ptr_bytes = n_nodes
+            .checked_add(1)
+            .and_then(|v| v.checked_mul(4))
+            .ok_or_else(|| "CSR num_nodes overflow".to_string())?;
+        let edge_bytes = num_edges
+            .checked_mul(4 + 8 + 1)
+            .ok_or_else(|| "CSR num_edges overflow".to_string())?;
+        let expected_len = 16usize
+            .checked_add(row_ptr_bytes)
+            .and_then(|v| v.checked_add(edge_bytes))
+            .ok_or_else(|| "CSR payload size overflow".to_string())?;
         if bytes.len() < expected_len {
             return Err(format!(
                 "truncated CSR buffer: expected at least {expected_len} bytes, got {}",
@@ -640,14 +650,28 @@ impl NetworkGraph {
             row_ptr.push(u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()));
             pos += 4;
         }
+        if row_ptr[0] != 0 || row_ptr[n_nodes] as usize != num_edges {
+            return Err("corrupt CSR row_ptr endpoints".to_string());
+        }
+
         let mut col_idx = Vec::with_capacity(num_edges);
         for _ in 0..num_edges {
-            col_idx.push(u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()));
+            let target = u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap());
+            if target >= num_nodes {
+                return Err(format!(
+                    "corrupt CSR col_idx {target} out of bounds for {num_nodes} nodes"
+                ));
+            }
+            col_idx.push(target);
             pos += 4;
         }
         let mut edge_len = Vec::with_capacity(num_edges);
         for _ in 0..num_edges {
-            edge_len.push(f64::from_le_bytes(bytes[pos..pos + 8].try_into().unwrap()));
+            let w = f64::from_le_bytes(bytes[pos..pos + 8].try_into().unwrap());
+            if !w.is_finite() || w < 0.0 {
+                return Err(format!("corrupt CSR edge weight: {w}"));
+            }
+            edge_len.push(w);
             pos += 8;
         }
         let edge_open = &bytes[pos..pos + num_edges];
@@ -757,5 +781,65 @@ mod tests {
         let comps = net.connected_components();
         assert_eq!(comps.component_id[0], comps.component_id[1]);
         assert_eq!(comps.component_size, vec![2, 2]);
+    }
+
+    #[test]
+    fn csr_deserializer_rejects_corrupt_overflow_and_out_of_bounds_buffers() {
+        assert!(NetworkGraph::from_csr_bytes(&[]).is_err());
+        assert!(NetworkGraph::from_csr_bytes(b"NOPE000000000000").is_err());
+
+        // Unsupported version
+        let mut bad_ver = Vec::new();
+        bad_ver.extend_from_slice(CSR_MAGIC);
+        bad_ver.extend_from_slice(&99u16.to_le_bytes());
+        bad_ver.extend_from_slice(&0u16.to_le_bytes());
+        bad_ver.extend_from_slice(&0u32.to_le_bytes());
+        bad_ver.extend_from_slice(&0u32.to_le_bytes());
+        assert!(NetworkGraph::from_csr_bytes(&bad_ver).is_err());
+
+        // u32::MAX num_nodes / num_edges overflow check
+        let mut overflow = Vec::new();
+        overflow.extend_from_slice(CSR_MAGIC);
+        overflow.extend_from_slice(&CSR_VERSION.to_le_bytes());
+        overflow.extend_from_slice(&1u16.to_le_bytes());
+        overflow.extend_from_slice(&u32::MAX.to_le_bytes());
+        overflow.extend_from_slice(&u32::MAX.to_le_bytes());
+        assert!(NetworkGraph::from_csr_bytes(&overflow).is_err());
+
+        // Build a valid 2-node, 1-edge CSR buffer and corrupt col_idx, weight, and row_ptr
+        let valid_net = NetworkGraph::from_edges(&[0], &[1], &[10.0], None, true).unwrap();
+        let valid = valid_net.to_csr_bytes();
+
+        // Out-of-bounds col_idx (node 99 for 2-node graph)
+        let mut bad_col = valid.clone();
+        let col_off = 16 + 3 * 4;
+        bad_col[col_off..col_off + 4].copy_from_slice(&99u32.to_le_bytes());
+        assert!(NetworkGraph::from_csr_bytes(&bad_col).is_err());
+
+        // Negative edge length
+        let mut bad_len = valid.clone();
+        let len_off = col_off + 4;
+        bad_len[len_off..len_off + 8].copy_from_slice(&(-5.0f64).to_le_bytes());
+        assert!(NetworkGraph::from_csr_bytes(&bad_len).is_err());
+
+        // NaN edge length
+        let mut nan_len = valid.clone();
+        nan_len[len_off..len_off + 8].copy_from_slice(&f64::NAN.to_le_bytes());
+        assert!(NetworkGraph::from_csr_bytes(&nan_len).is_err());
+
+        // Corrupt row_ptr endpoint
+        let mut bad_rp = valid.clone();
+        bad_rp[16..20].copy_from_slice(&1u32.to_le_bytes());
+        assert!(NetworkGraph::from_csr_bytes(&bad_rp).is_err());
+
+        // Deterministic fuzz mutations over valid CSR buffer must never panic
+        let mut state = 0xD1B5_4A32_D192_ED03u64;
+        for _ in 0..500 {
+            let mut mutated = valid.clone();
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let idx = (state as usize) % mutated.len();
+            mutated[idx] ^= ((state >> 32) & 0xFF) as u8;
+            let _ = NetworkGraph::from_csr_bytes(&mutated);
+        }
     }
 }

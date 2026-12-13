@@ -52,6 +52,28 @@ export interface ConcatOptions {
   how?: "vertical" | "diagonal";
 }
 
+export type SqlPolicy = "trusted" | "restricted";
+
+export type SqlParamValue = string | number | boolean | null;
+
+export interface SqlOptions {
+  /**
+   * Execution policy (`"trusted"` by default).
+   *
+   * `"restricted"` enforces a fail-closed `sqlparser` AST policy that allows read-only
+   * `SELECT` / CTEs / `JOIN`s / `PIVOT` / `UNPIVOT` over registered tables while blocking
+   * file-reading table functions (`read_parquet`, `read_csv`, etc.), `COPY`, DDL/DML,
+   * stacked queries, and unrecognized constructs. Note: AST restrictions complement, and
+   * do not replace, OS/container isolation for untrusted workloads.
+   */
+  policy?: SqlPolicy;
+  /**
+   * Positional (`$1`, `$2`, ...) or named (`$name`, `:name`) bind parameters
+   * substituted safely at the AST literal level.
+   */
+  params?: readonly SqlParamValue[] | Record<string, SqlParamValue>;
+}
+
 export interface Hash64Options {
   separator?: string;
   nullSentinel?: string;

@@ -7,7 +7,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0-alpha.2"
+version = "0.2.0-alpha.1"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/CosmKiwi/bun-polars"
@@ -37,6 +37,7 @@ rstar = "0.12"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 slotmap = "1.0"
+sqlparser = { version = "0.63.0", features = ["visitor"] }
 wasm-bindgen = "0.2"
 
 [profile.release]

@@ -7,10 +7,11 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { polarsVersion } from "../packages/bun-polars/src/index";
-import { BENCH_DIR, DATA_DIR, type BenchResult } from "./suites/common";
+import { BENCH_DIR, DATA_DIR, DEFAULT_RUNS, DEFAULT_WARMUP, type BenchResult } from "./suites/common";
 import { runSqlParquetSuite } from "./suites/01-sql-parquet";
 import { runBoundaryFfiSuite } from "./suites/02-boundary-ffi";
 import { runSpatialGraphSuite } from "./suites/03-spatial-graph";
+import { runEdgeWasmSuite } from "./suites/04-edge-wasm";
 
 const workspaceRoot = resolve(BENCH_DIR, "..");
 const libName =
@@ -38,16 +39,16 @@ console.log(`Running benchmarks against @cosmkiwi/bun-polars (Rust Polars ${pola
 
 const allResults: BenchResult[] = [];
 
-console.log("1/4 Running SQL & Parquet suite (bun-polars vs nodejs-polars)...");
+console.log("1/5 Running SQL & Parquet suite (bun-polars vs nodejs-polars)...");
 allResults.push(...runSqlParquetSuite());
 
-console.log("2/4 Running FFI boundary extraction suite (bun-polars vs nodejs-polars)...");
+console.log("2/5 Running FFI boundary extraction suite (bun-polars vs nodejs-polars)...");
 allResults.push(...runBoundaryFfiSuite());
 
-console.log("3/4 Running Spatial & Network suite (bun-polars vs JS baseline)...");
+console.log("3/5 Running Spatial & Network suite (bun-polars vs JS baseline)...");
 allResults.push(...runSpatialGraphSuite());
 
-console.log("4/4 Running Python Polars + DuckDB baseline via uv...");
+console.log("4/5 Running Python Polars + DuckDB baseline via uv...");
 const pyProc = Bun.spawnSync(["uv", "run", "--project", BENCH_DIR, "python", join(BENCH_DIR, "suites/baseline.py")], {
   stdout: "pipe",
   stderr: "inherit",
@@ -60,6 +61,9 @@ const pyPayload = JSON.parse(new TextDecoder().decode(pyProc.stdout)) as {
   results: BenchResult[];
 };
 allResults.push(...pyPayload.results);
+
+console.log("5/5 Running independent @cosmkiwi/edge-spatial-wasm (wasm32) suite...");
+allResults.push(...(await runEdgeWasmSuite()));
 
 let nodePolarsVersion = "unknown";
 try {
@@ -84,11 +88,11 @@ const lines: string[] = [
   `# Benchmark Results (\`@cosmkiwi/bun-polars\`)`,
   "",
   `- **Runtime:** Bun ${Bun.version} on \`${process.platform}-${process.arch}\``,
-  `- **Native Build:** ${existsSync(releaseLib) ? "`release`" : "`debug` (UNOPTIMIZED)"}`,
+  `- **Native Build:** ${existsSync(releaseLib) ? "`release`" : "`debug` (UNOPTIMIZED)"} · **Protocol:** ${DEFAULT_WARMUP} warmup + ${DEFAULT_RUNS} timed runs`,
   `- **Versions:** \`bun-polars\` (Rust Polars \`${polarsVersion()}\`) · \`nodejs-polars\` \`${nodePolarsVersion}\` · \`python-polars\` \`${pyPayload.versions["python-polars"]}\` · \`duckdb\` \`${pyPayload.versions.duckdb}\``,
   "",
-  "| Benchmark | Engine | Median (ms) | Min (ms) | Rows | Parity |",
-  "| :--- | :--- | ---: | ---: | ---: | :---: |",
+  "| Benchmark | Engine | Median (ms) | p95 (ms) | Cold (ms) | Peak RSS (MB) | Rows | Parity |",
+  "| :--- | :--- | ---: | ---: | ---: | ---: | ---: | :---: |",
 ];
 
 for (const [benchName, entries] of grouped) {
@@ -112,7 +116,7 @@ for (const [benchName, entries] of grouped) {
     }
 
     lines.push(
-      `| ${benchName} | ${e.engine} | **${e.medianMs.toFixed(1)}** | ${e.minMs.toFixed(1)} | ${e.rows.toLocaleString()} | ${ok ? "PASS" : "DIFF"} |`,
+      `| ${benchName} | ${e.engine} | **${e.medianMs.toFixed(1)}** | ${(e.p95Ms ?? e.medianMs).toFixed(1)} | ${(e.coldMs ?? e.minMs).toFixed(1)} | ${e.rssMb.toFixed(0)} | ${e.rows.toLocaleString()} | ${ok ? "PASS" : "DIFF"} |`,
     );
   }
 }

@@ -245,6 +245,21 @@ pub fn sql_execute(
     named_tables: Vec<(String, LazyFrame)>,
     query: &str,
 ) -> Result<LazyFrame, String> {
+    sql_execute_with_opts(
+        self_lf,
+        named_tables,
+        query,
+        &crate::sql_policy::SqlOptions::default(),
+    )
+}
+
+pub fn sql_execute_with_opts(
+    self_lf: Option<LazyFrame>,
+    named_tables: Vec<(String, LazyFrame)>,
+    query: &str,
+    opts: &crate::sql_policy::SqlOptions,
+) -> Result<LazyFrame, String> {
+    let prepared = crate::sql_policy::prepare_sql(query, opts)?;
     let mut ctx = SQLContext::new();
     if let Some(lf) = self_lf {
         ctx.register("self", lf);
@@ -252,7 +267,7 @@ pub fn sql_execute(
     for (name, lf) in named_tables {
         ctx.register(&name, lf);
     }
-    ctx.execute(query).map_err(|e| e.to_string())
+    ctx.execute(&prepared).map_err(|e| e.to_string())
 }
 
 pub fn schema_fields(df: &DataFrame) -> Vec<SchemaField> {

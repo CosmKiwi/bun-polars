@@ -27,6 +27,7 @@ import type {
   NumericTypedArray,
   ReadParquetOptions,
   SchemaField,
+  SqlOptions,
   TriangulationBuffers,
   UnixDateFormat,
   WriteParquetOptions,
@@ -292,8 +293,12 @@ export class DataFrame extends NativeHandle {
    * `read_csv`, `read_ndjson`, `read_ipc`) against local paths and URLs. Do not pass
    * untrusted user or LLM-generated SQL without sandboxing or blocking file table functions.
    */
-  static sql(query: string, tables?: Record<string, DataFrame | LazyFrame>): DataFrame {
-    using lf = LazyFrame.sql(query, tables);
+  static sql(
+    query: string,
+    tables?: Record<string, DataFrame | LazyFrame>,
+    opts?: SqlOptions,
+  ): DataFrame {
+    using lf = LazyFrame.sql(query, tables, opts);
     return lf.collect();
   }
 
@@ -419,7 +424,11 @@ export class DataFrame extends NativeHandle {
    * `read_csv`, `read_ndjson`, `read_ipc`) against local paths and URLs. Do not pass
    * untrusted user or LLM-generated SQL without sandboxing or blocking file table functions.
    */
-  sql(query: string, tables?: Record<string, DataFrame | LazyFrame>): DataFrame {
+  sql(
+    query: string,
+    tables?: Record<string, DataFrame | LazyFrame>,
+    opts?: SqlOptions,
+  ): DataFrame {
     const lib = getNativeLib();
     const queryBytes = encodeUtf8(query);
     const tableRefs = tables
@@ -430,16 +439,28 @@ export class DataFrame extends NativeHandle {
       : undefined;
     const tablesBytes = encodeJson(tableRefs);
 
-    const lfHandle = checkHandle(
-      lib.symbols.bp_sql_execute(
-        this.handle,
-        bufPtr(queryBytes),
-        BigInt(queryBytes.byteLength),
-        bufPtr(tablesBytes),
-        BigInt(tablesBytes.byteLength),
-      ),
-      "DataFrame.sql",
-    );
+    const rawHandle = opts
+      ? (() => {
+          const optsBytes = encodeJson(opts);
+          return lib.symbols.bp_sql_execute_with_opts(
+            this.handle,
+            bufPtr(queryBytes),
+            BigInt(queryBytes.byteLength),
+            bufPtr(tablesBytes),
+            BigInt(tablesBytes.byteLength),
+            bufPtr(optsBytes),
+            BigInt(optsBytes.byteLength),
+          );
+        })()
+      : lib.symbols.bp_sql_execute(
+          this.handle,
+          bufPtr(queryBytes),
+          BigInt(queryBytes.byteLength),
+          bufPtr(tablesBytes),
+          BigInt(tablesBytes.byteLength),
+        );
+
+    const lfHandle = checkHandle(rawHandle, "DataFrame.sql");
     using lf = LazyFrame.fromHandle(lfHandle);
     return lf.collect();
   }
