@@ -280,6 +280,17 @@ pub fn schema_fields(df: &DataFrame) -> Vec<SchemaField> {
         .collect()
 }
 
+pub fn lazy_schema_fields(lf: &mut LazyFrame) -> Result<Vec<SchemaField>, String> {
+    let schema = lf.collect_schema().map_err(|e| e.to_string())?;
+    Ok(schema
+        .iter()
+        .map(|(name, dtype)| SchemaField {
+            name: name.to_string(),
+            dtype: format_dtype(dtype),
+        })
+        .collect())
+}
+
 pub fn format_dtype(dt: &DataType) -> String {
     match dt {
         DataType::Boolean => "Boolean".to_string(),

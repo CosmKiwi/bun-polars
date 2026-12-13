@@ -175,6 +175,10 @@ const FFI_SYMBOLS = {
     args: [FFIType.u64, FFIType.ptr, FFIType.ptr],
     returns: FFIType.i32,
   },
+  bp_lf_schema_json: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.ptr],
+    returns: FFIType.i32,
+  },
   bp_df_slice: {
     args: [FFIType.u64, FFIType.i64, FFIType.u64],
     returns: FFIType.u64,

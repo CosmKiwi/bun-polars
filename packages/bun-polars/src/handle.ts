@@ -1,4 +1,4 @@
-import { getNativeLib } from "./ffi";
+import { getNativeLib } from "./ffi.js";
 
 const handleRegistry = new FinalizationRegistry<bigint>((handle) => {
   if (handle !== 0n) {

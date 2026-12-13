@@ -467,6 +467,24 @@ pub unsafe extern "C" fn bp_df_schema_json(
     })
 }
 
+/// Writes the schema JSON (`[{ name, dtype }, ...]`) of a `LazyFrame` without materializing rows.
+///
+/// # Safety
+/// `out_ptr` and `out_len` must be valid, non-null writable pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_lf_schema_json(
+    lf_handle: u64,
+    out_ptr: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    abi::ffi_try(|| unsafe {
+        let mut lf = registry::clone_as_lazy(lf_handle)?;
+        let fields = polars_compat::lazy_schema_fields(&mut lf)?;
+        let json = serde_json::to_vec(&fields).map_err(|e| e.to_string())?;
+        abi::write_owned_bytes(json, out_ptr, out_len)
+    })
+}
+
 /// Slices a `DataFrame` and returns a new `DataFrame` handle.
 #[unsafe(no_mangle)]
 pub extern "C" fn bp_df_slice(df_handle: u64, offset: i64, len: u64) -> u64 {

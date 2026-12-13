@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { DataFrame, liveHandleCount } from "../../src/index";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  BinaryView,
+  DataFrame,
+  LazyFrame,
+  StringView,
+  liveHandleCount,
+} from "../../src/index";
 
 describe("Polars contract: native scalar helpers and columnar export", () => {
   test("withHash64 matches FNV-1a 64-bit golden vectors", () => {
@@ -129,5 +138,56 @@ describe("Polars contract: native scalar helpers and columnar export", () => {
     }
 
     expect(liveHandleCount()).toBe(baseline);
+  });
+
+  test("StringView, BinaryView, df.toColumnar(), CsvOptions.allStrings, and LazyFrame.columns/schema", () => {
+    const baseline = liveHandleCount();
+    const dir = mkdtempSync(join(tmpdir(), "bun-polars-dx-"));
+    const csvPath = join(dir, "mixed.csv");
+
+    try {
+      // Mixed alphanumeric column (`unit`: "1", "2", "G02") would fail numeric inference without allStrings
+      writeFileSync(csvPath, "id,unit,label\n1,10,alpha\n2,,beta\n3,G02,gamma\n", "utf8");
+
+      const cols = (() => {
+        using lf = LazyFrame.scanCsv(csvPath, { allStrings: true });
+        expect(lf.columns).toEqual(["id", "unit", "label"]);
+        expect(lf.schema).toEqual({ id: "String", unit: "String", label: "String" });
+
+        using df = lf.collect();
+        return df.toColumnar();
+      })();
+
+      // Native handles are already freed while extracted views stay valid
+      expect(liveHandleCount()).toBe(baseline);
+
+      const unitView = cols.unit as StringView;
+      expect(unitView).toBeInstanceOf(StringView);
+      expect(unitView.length).toBe(3);
+      expect(unitView.get(0)).toBe("10");
+      expect(unitView.get(1)).toBeNull();
+      expect(unitView.getOrEmpty(1)).toBe("");
+      expect(unitView.get(2)).toBe("G02");
+      expect(new TextDecoder().decode(unitView.bytes(2)!)).toBe("G02");
+      expect(unitView.bytes(1)).toBeNull();
+
+      // Mixed numeric + Binary + String in toColumnar()
+      {
+        using df = DataFrame.fromColumns({
+          n: new Int32Array([7, 8]),
+          b: [new Uint8Array([1, 2]), null],
+          s: ["hi", "there"],
+        });
+        const c = df.toColumnar(["n", "b"]);
+        expect(Object.keys(c)).toEqual(["n", "b"]);
+        expect(c.b).toBeInstanceOf(BinaryView);
+        expect(Array.from((c.b as BinaryView).bytes(0)!)).toEqual([1, 2]);
+        expect((c.b as BinaryView).bytes(1)).toBeNull();
+      }
+
+      expect(liveHandleCount()).toBe(baseline);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

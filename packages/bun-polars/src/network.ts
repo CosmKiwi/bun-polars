@@ -6,16 +6,16 @@ import {
   getNativeLib,
   readOwnedBytes,
   readOwnedString,
-} from "./ffi";
-import { NativeHandle } from "./handle";
-import { DataFrame } from "./data-frame";
+} from "./ffi.js";
+import { NativeHandle } from "./handle.js";
+import { DataFrame } from "./data-frame.js";
 import type {
   AccumulateFlowOptions,
   NetworkFromEdgesOptions,
   NetworkFromWkbOptions,
   NetworkTraceOptions,
   ShortestPathResult,
-} from "./types";
+} from "./types.js";
 
 interface ShortestPathJson {
   found: boolean;

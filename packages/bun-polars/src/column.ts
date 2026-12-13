@@ -7,14 +7,15 @@ import {
   encodeJson,
   encodeUtf8,
   getNativeLib,
-} from "./ffi";
+} from "./ffi.js";
 import type {
   BinaryBuffersResult,
   DType,
   NumericTypedArray,
   ToTypedArrayOptions,
   TypedArrayResult,
-} from "./types";
+} from "./types.js";
+import { BinaryView, StringView } from "./views.js";
 
 interface TypedArrayMetaJson {
   dtype: string;
@@ -177,5 +178,19 @@ export class Column {
       result.validity = valBytes;
     }
     return result;
+  }
+
+  /**
+   * Returns a lightweight random-access `BinaryView` over `toBinaryBuffers()`.
+   */
+  toBinaryView(): BinaryView {
+    return new BinaryView(this.toBinaryBuffers());
+  }
+
+  /**
+   * Returns a lightweight random-access `StringView` (UTF-8) over `toBinaryBuffers()`.
+   */
+  toStringView(): StringView {
+    return new StringView(this.toBinaryBuffers());
   }
 }

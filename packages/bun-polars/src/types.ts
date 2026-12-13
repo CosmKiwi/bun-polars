@@ -29,6 +29,8 @@ export interface ReadParquetOptions {
 export interface CsvOptions {
   separator?: string;
   hasHeader?: boolean;
+  /** Convenience alias for `inferSchemaLength: 0` — reads every CSV column as UTF-8 `String`. */
+  allStrings?: boolean;
   inferSchemaLength?: number;
   ignoreErrors?: boolean;
   nRows?: number;

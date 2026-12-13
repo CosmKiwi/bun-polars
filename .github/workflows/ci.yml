@@ -101,6 +101,7 @@ jobs:
         run: |
           bun install --frozen-lockfile
           bun run typecheck
+          bun run build:ts
 
       - name: Run Bun FFI & tooling tests
         if: needs.changes.outputs.code == 'true'

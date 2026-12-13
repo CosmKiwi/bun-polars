@@ -112,9 +112,22 @@ if (opts.mode === "native") {
   const mainPkgPath = join(rootDir, "packages/bun-polars/package.json");
   const pkg = JSON.parse(readFileSync(mainPkgPath, "utf8")) as {
     version: string;
+    main?: string;
+    types?: string;
+    exports?: Record<string, unknown>;
+    files?: string[];
     optionalDependencies?: Record<string, string>;
   };
   pkg.version = opts.version;
+  pkg.main = "./dist/index.js";
+  pkg.types = "./dist/index.d.ts";
+  pkg.exports = {
+    ".": {
+      types: "./dist/index.d.ts",
+      import: "./dist/index.js",
+    },
+  };
+  pkg.files = ["dist/**/*.js", "dist/**/*.d.ts", "dist/**/*.map", "README.md", "LICENSE"];
   pkg.optionalDependencies = {
     "@cosmkiwi/bun-polars-linux-x64": opts.version,
     "@cosmkiwi/bun-polars-linux-arm64": opts.version,
