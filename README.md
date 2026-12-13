@@ -17,7 +17,11 @@ A native **columnar analytics, geospatial allocation, and network computation en
 
 Run analytical SQL, process large geospatial datasets, apportion linear features across polygon boundaries, trace network connectivity, and extract packed `TypedArray` / binary buffers **without materializing millions of JavaScript row objects**.
 
-See [ARCHITECTURE.md](https://github.com/CosmKiwi/bun-polars/blob/main/ARCHITECTURE.md) for the full design specification and [ROADMAP.md](https://github.com/CosmKiwi/bun-polars/blob/main/ROADMAP.md) for planned hardening and feature work.
+## Documentation & Guides
+
+- **Guides:** [Tabular & SQL](./docs/tabular-and-sql.md) · [Geospatial & Allocation](./docs/spatial.md) · [Network Graphs & CSR](./docs/network-graphs.md) · [Edge & Browser WASM](./docs/edge-wasm.md)
+- **Design & Benchmarks:** [ARCHITECTURE.md](https://github.com/CosmKiwi/bun-polars/blob/main/ARCHITECTURE.md) · [ROADMAP.md](https://github.com/CosmKiwi/bun-polars/blob/main/ROADMAP.md) · [BENCHMARKS.md](https://github.com/CosmKiwi/bun-polars/blob/main/BENCHMARKS.md)
+- **API Reference & LLM Docs:** [Docs Site (TypeDoc + Rustdoc)](https://cosmkiwi.github.io/bun-polars/) · [`llms.txt`](https://cosmkiwi.github.io/bun-polars/llms.txt) · [`llms-full.txt`](https://cosmkiwi.github.io/bun-polars/llms-full.txt) · [`AGENTS.md`](./AGENTS.md)
 
 ## Workspace Layout
 
