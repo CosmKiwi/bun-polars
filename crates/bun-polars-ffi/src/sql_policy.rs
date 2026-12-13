@@ -241,13 +241,31 @@ impl VisitorMut for SqlPolicyVisitor<'_> {
     }
 }
 
+fn may_contain_portable_cast_alias(query: &str) -> bool {
+    let upper = query.to_ascii_uppercase();
+    upper.contains("UINT8")
+        || upper.contains("UINT16")
+        || upper.contains("UINT32")
+        || upper.contains("UINT64")
+        || upper.contains("STRING")
+        || upper.contains("TEXT")
+}
+
 /// Validates and normalizes `query` according to `opts` before passing it to Polars `SQLContext`.
 ///
-/// - Under `SqlPolicy::Restricted`, fails closed on parse errors, multi-statement input,
-///   any non-`SELECT` statement (`COPY`, DDL, DML, etc.), or any table-valued function.
-/// - Canonicalizes portable `Expr::Cast` aliases (`UINT8`..`UINT64`, `STRING`/`TEXT`)
-///   and substitutes `$1` / `$param` placeholders safely at the AST level.
+/// - Under `SqlPolicy::Restricted`, **always** runs the full fail-closed `sqlparser` AST gate
+///   (never bypassed).
+/// - Under `SqlPolicy::Trusted` with `params: None`, skips the redundant pre-parse when no
+///   portable cast alias keyword (`UINT8`..`UINT64`, `STRING`, `TEXT`) appears in the query;
+///   any match falls through to the exact AST `VisitorMut` pass so literals/comments are handled safely.
 pub fn prepare_sql(query: &str, opts: &SqlOptions) -> Result<String, String> {
+    if opts.policy == SqlPolicy::Trusted
+        && opts.params.is_none()
+        && !may_contain_portable_cast_alias(query)
+    {
+        return Ok(query.to_string());
+    }
+
     let dialect = GenericDialect {};
     let parsed = Parser::parse_sql(&dialect, query);
 
@@ -394,5 +412,28 @@ mod tests {
         assert!(out.contains("UINTEGER"));
         assert!(out.contains("UBIGINT"));
         assert!(out.contains("VARCHAR"));
+
+        // Trusted fast path passes standard SQL verbatim without double-parsing
+        let simple = "SELECT id, val FROM self WHERE id > 10";
+        assert_eq!(prepare_sql(simple, &opts).unwrap(), simple);
+
+        // False-positive substring matches inside string literals, comments, quoted identifiers,
+        // and mixed-case SQL fall through to the exact AST rewriter and preserve semantics safely.
+        let in_literal = "SELECT 'UINT32 and STRING' AS note FROM self";
+        let out_lit = prepare_sql(in_literal, &opts).unwrap();
+        assert!(out_lit.contains("'UINT32 and STRING'"));
+
+        let in_comment = "SELECT id /* UINT64 */ FROM self";
+        let out_cmt = prepare_sql(in_comment, &opts).unwrap();
+        assert!(out_cmt.contains("SELECT id FROM self"));
+
+        let in_ident = r#"SELECT "STRING" FROM self"#;
+        let out_ident = prepare_sql(in_ident, &opts).unwrap();
+        assert!(out_ident.contains("\"STRING\""));
+
+        let mixed = "SELECT cast(a as uInT32), CAST(b AS tExT) FROM self";
+        let out_mixed = prepare_sql(mixed, &opts).unwrap();
+        assert!(out_mixed.contains("UINTEGER"));
+        assert!(out_mixed.contains("VARCHAR"));
     }
 }

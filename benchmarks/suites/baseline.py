@@ -72,13 +72,16 @@ def time_bench(
             cold_ms = dt
         times.append(dt)
     times.sort()
+    mean_ms = sum(times) / max(1, len(times))
     return {
         "suite": suite,
         "benchmark": benchmark,
         "engine": engine,
         "medianMs": round(_percentile(times, 50), 2),
-        "p95Ms": round(_percentile(times, 95), 2),
+        "meanMs": round(mean_ms, 2),
         "minMs": round(times[0], 2),
+        "p95Ms": round(_percentile(times, 95), 2),
+        "maxMs": round(times[-1], 2),
         "coldMs": round(cold_ms, 2),
         "rssMb": round(_rss_mb(), 1),
         "rows": int(rows),

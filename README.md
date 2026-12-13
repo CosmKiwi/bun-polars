@@ -46,7 +46,7 @@ import { DataFrame, SpatialIndex, NetworkGraph } from "@cosmkiwi/bun-polars";
 ```
 
 > [!NOTE]
-> **Polars 2.x defaults (`py-2.2.0`):** Polars 2.x runs supported lazy `collect()` and SQL queries on the streaming engine (with partitioned group-bys, spilling joins, and automatic spill-to-disk on lazy scans) by default—pass `collect({ engine: "in-memory" })` to opt out, and inspect `lf.explain()` to verify pushdowns and plan behavior. For memory-constrained hosts or Docker/Kubernetes containers, prefer `LazyFrame.sinkParquet()` over `collect()` for large outputs, set `POLARS_OOC_MEMORY_BUDGET_MB` explicitly below the container/host limit, point `POLARS_TEMP_DIR` to a disk-backed volume (not RAM-backed `tmpfs`), optionally lower `POLARS_MAX_THREADS`, and set `MIMALLOC_PURGE_DELAY=0` on long-lived servers to return freed Rust heap pages promptly. Because streaming `JOIN` and `GROUP BY` do not preserve input row order, add an explicit `ORDER BY` when deterministic ordering is required, and pass typed integer arrays (`Int32Array` / `Uint32Array` / `BigInt64Array`) to `DataFrame.fromColumns()` for integer ID columns.
+> **Polars 2.x defaults (`py-2.2.0`):** Polars 2.x runs supported lazy `collect()` and SQL queries on the streaming engine (with partitioned group-bys, spilling joins, and automatic spill-to-disk on lazy scans) by default—pass `collect({ engine: "in-memory" })` to opt out (recommended for tiny, latency-sensitive queries where streaming setup adds ~250 µs/query), and inspect `lf.explain()` to verify pushdowns and plan behavior. For memory-constrained hosts or Docker/Kubernetes containers, prefer `LazyFrame.sinkParquet()` over `collect()` for large outputs, set `POLARS_OOC_MEMORY_BUDGET_MB` explicitly below the container/host limit, point `POLARS_TEMP_DIR` to a disk-backed volume (not RAM-backed `tmpfs`), optionally lower `POLARS_MAX_THREADS`, and set `MIMALLOC_PURGE_DELAY=0` on long-lived servers to return freed Rust heap pages promptly. Because streaming `JOIN` and `GROUP BY` do not preserve input row order, add an explicit `ORDER BY` when deterministic ordering is required, and pass typed integer arrays (`Int32Array` / `Uint32Array` / `BigInt64Array`) to `DataFrame.fromColumns()` for integer ID columns.
 >
 > **Security:** `LazyFrame.sql()` / `DataFrame.sql()` execute Polars `SQLContext` with file-reading table functions (`read_parquet`, `read_csv`, `read_ndjson`, `read_ipc`) enabled. Do not pass untrusted user or LLM-generated SQL without process/container-level OS isolation (a fail-closed SQL AST policy layer is planned for `0.2.0`, but OS/container isolation remains required for untrusted workloads).
 >
@@ -88,12 +88,16 @@ Measured on `linux-x64` (AMD Ryzen 7 5825U, 16 threads, Bun `1.4.5`, `bun-polars
 | **S2: Line-to-Polygon Clip (50k × 100 zones)**  |      **36.6 ms** / `42.8 ms` (`geo`) |                                            — |             — |                    — |
 | **S3: Network Trace + Flow + CSR (100k edges)** | **22.1 ms** / `30.2 ms` (`petgraph`) |                                            — |             — |                    — |
 
-**Independent `@cosmkiwi/edge-spatial-wasm` (`wasm32` single-threaded, 369 KB packaged):**
+**Isolated Peak Memory Highlights** (fresh subprocess per workload on `linux-x64`):
+- **B1 (Extract 1.5M `f64` + UTF-8):** **212.4 MB** Peak RSS vs. **709.6 MB** for `nodejs-polars.toRecords()` (**3.3× lower peak memory**)
+- **S1 (Point-in-Polygon 250k × 100):** **86.6 MB** total Peak RSS with only **1.3 MB** JS heap
+
+**Independent `@cosmkiwi/edge-spatial-wasm` (`wasm32` single-threaded, ~657 KB raw / ~369 KB packaged):**
 - **W1: CSR `.graph.bin` Deserialize (100k edges / 1.7 MB):** **1.1 ms** median (`1.1 ms` p95, `5.4 ms` cold)
 - **W2: Network Trace (100k edges):** **22.0 ms** median (`23.0 ms` p95, `35.0 ms` cold)
 - **W3: Point-in-Polygon (50k points × 100 zones):** **10.2 ms** median (`10.4 ms` p95, `14.8 ms` cold)
 
-_(Full cold-start and peak-RSS columns are written to `benchmarks/results/latest.md` by `bun benchmarks/run.ts`; also verified with 100% test and parity pass on `win32-x64` and `linux-arm64`.)_
+See [BENCHMARKS.md](https://github.com/CosmKiwi/bun-polars/blob/main/BENCHMARKS.md) for the full programmatically generated report (including `min` / `max` / `mean` / `median` / `p95` / `cold` timings and isolated per-process Peak RSS), verified against [`benchmarks/results/latest.json`](./benchmarks/results/latest.json) via `bun run benchmarks:verify-report`.
 
 ## Development & Verification
 
