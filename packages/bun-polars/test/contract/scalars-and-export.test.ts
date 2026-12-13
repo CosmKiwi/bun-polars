@@ -170,6 +170,13 @@ describe("Polars contract: native scalar helpers and columnar export", () => {
       expect(unitView.get(2)).toBe("G02");
       expect(new TextDecoder().decode(unitView.bytes(2)!)).toBe("G02");
       expect(unitView.bytes(1)).toBeNull();
+      expect(unitView.equals(0, 0)).toBe(true);
+      expect(unitView.equals(0, 2)).toBe(false);
+      expect(unitView.equals(1, 1)).toBe(true);
+      expect(unitView.equals(0, 1)).toBe(false);
+      expect(unitView.byteAt(2, 0)).toBe("G".charCodeAt(0));
+      expect(unitView.byteAt(1, 0)).toBe(-1);
+      expect(unitView.byteAt(2, 99)).toBe(-1);
 
       // Mixed numeric + Binary + String in toColumnar()
       {

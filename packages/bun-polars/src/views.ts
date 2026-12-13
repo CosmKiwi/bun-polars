@@ -33,6 +33,36 @@ export class BinaryView {
     const end = Number(this.offsets[index + 1]);
     return this.data.subarray(start, end);
   }
+
+  /**
+   * Compares the raw bytes of row `a` and row `b` without allocating strings or subarrays.
+   * Two null rows compare equal; a null and non-null row compare unequal.
+   */
+  equals(a: number, b: number): boolean {
+    const nullA = this.isNull(a);
+    const nullB = this.isNull(b);
+    if (nullA || nullB) return nullA === nullB;
+    const startA = Number(this.offsets[a]);
+    const lenA = Number(this.offsets[a + 1]) - startA;
+    const startB = Number(this.offsets[b]);
+    const lenB = Number(this.offsets[b + 1]) - startB;
+    if (lenA !== lenB) return false;
+    for (let k = 0; k < lenA; k++) {
+      if (this.data[startA + k] !== this.data[startB + k]) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Returns the byte at `offset` within row `index`, or `-1` if null or out of bounds.
+   * Useful for reading 1-byte ASCII flags/suffixes without allocating a subarray.
+   */
+  byteAt(index: number, offset = 0): number {
+    if (this.isNull(index) || offset < 0) return -1;
+    const start = Number(this.offsets[index]);
+    const end = Number(this.offsets[index + 1]);
+    return start + offset < end ? this.data[start + offset] : -1;
+  }
 }
 
 /**
