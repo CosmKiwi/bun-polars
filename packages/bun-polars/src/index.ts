@@ -1,12 +1,13 @@
-import { checkStatus, getNativeLib, readOwnedString } from "./ffi";
+import { checkStatus, getNativeLib, readOwnedString } from "./ffi.js";
 
-export { Column } from "./column";
-export { DataFrame } from "./data-frame";
-export { NativeHandle } from "./handle";
-export { LazyFrame } from "./lazy-frame";
-export { NetworkGraph } from "./network";
-export { SpatialIndex } from "./spatial";
-export type * from "./types";
+export { Column } from "./column.js";
+export { DataFrame, type ColumnarValue } from "./data-frame.js";
+export { NativeHandle } from "./handle.js";
+export { LazyFrame } from "./lazy-frame.js";
+export { NetworkGraph } from "./network.js";
+export { SpatialIndex } from "./spatial.js";
+export { BinaryView, StringView } from "./views.js";
+export type * from "./types.js";
 
 /** Returns the native `bun-polars-ffi` crate version. */
 export function nativeVersion(): string {

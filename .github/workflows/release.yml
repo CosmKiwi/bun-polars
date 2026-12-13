@@ -193,6 +193,8 @@ jobs:
         shell: bash
         run: |
           VER="${{ needs.resolve-version.outputs.version }}"
+          bun install --frozen-lockfile
+          bun run build:ts
           bun scripts/pack-platform-pkg.ts \
             --mode sync-main \
             --version "$VER"

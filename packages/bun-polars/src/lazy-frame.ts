@@ -6,16 +6,18 @@ import {
   encodeUtf8,
   getNativeLib,
   readOwnedString,
-} from "./ffi";
-import { NativeHandle } from "./handle";
-import type { DataFrame } from "./data-frame";
+} from "./ffi.js";
+import { NativeHandle } from "./handle.js";
+import type { DataFrame } from "./data-frame.js";
 import type {
   CollectOptions,
   ConcatOptions,
   CsvOptions,
+  DType,
+  SchemaField,
   SqlOptions,
   WriteParquetOptions,
-} from "./types";
+} from "./types.js";
 
 let dataFrameCtor: ((handle: bigint) => DataFrame) | null = null;
 
@@ -60,7 +62,10 @@ export class LazyFrame extends NativeHandle {
   static scanCsv(path: string, opts?: CsvOptions): LazyFrame {
     const lib = getNativeLib();
     const pathBytes = encodeUtf8(path);
-    const optsBytes = encodeJson(opts);
+    const normalizedOpts = opts?.allStrings
+      ? { ...opts, inferSchemaLength: 0 }
+      : opts;
+    const optsBytes = encodeJson(normalizedOpts);
     const h = lib.symbols.bp_scan_csv(
       bufPtr(pathBytes),
       BigInt(pathBytes.byteLength),
@@ -177,6 +182,29 @@ export class LazyFrame extends NativeHandle {
           BigInt(tablesBytes.byteLength),
         );
     return new LazyFrame(checkHandle(h, "LazyFrame.sql"));
+  }
+
+  /** Resolves the logical schema without materializing rows (inspects CSV headers / Parquet footers). */
+  get schemaFields(): SchemaField[] {
+    const lib = getNativeLib();
+    const json = readOwnedString((outPtr, outLen) =>
+      lib.symbols.bp_lf_schema_json(this.handle, outPtr, outLen),
+    );
+    return JSON.parse(json) as SchemaField[];
+  }
+
+  /** Column names resolved lazily without scanning data rows. */
+  get columns(): string[] {
+    return this.schemaFields.map((f) => f.name);
+  }
+
+  /** Column name → DType map resolved lazily without scanning data rows. */
+  get schema(): Record<string, DType> {
+    const out: Record<string, DType> = {};
+    for (const f of this.schemaFields) {
+      out[f.name] = f.dtype;
+    }
+    return out;
   }
 
   /** Returns the Polars logical query plan (optimized by default) for inspecting pushdowns. */

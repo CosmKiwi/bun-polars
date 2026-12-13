@@ -1,9 +1,9 @@
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
-import { bufPtr, checkHandle, encodeUtf8, getNativeLib } from "./ffi";
-import { NativeHandle } from "./handle";
-import { DataFrame } from "./data-frame";
-import type { MatchStrategy, SpatialIndexOptions } from "./types";
+import { bufPtr, checkHandle, encodeUtf8, getNativeLib } from "./ffi.js";
+import { NativeHandle } from "./handle.js";
+import { DataFrame } from "./data-frame.js";
+import type { MatchStrategy, SpatialIndexOptions } from "./types.js";
 
 interface CachedIndexEntry {
   mtimeMs: number;

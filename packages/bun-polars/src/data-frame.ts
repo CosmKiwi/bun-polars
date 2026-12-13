@@ -1,5 +1,5 @@
 import { ptr } from "bun:ffi";
-import { Column } from "./column";
+import { Column } from "./column.js";
 import {
   bufPtr,
   checkHandle,
@@ -10,10 +10,10 @@ import {
   getNativeLib,
   readOwnedBytes,
   readOwnedString,
-} from "./ffi";
-import { NativeHandle } from "./handle";
-import { LazyFrame, registerDataFrameFactory } from "./lazy-frame";
-import type { SpatialIndex } from "./spatial";
+} from "./ffi.js";
+import { NativeHandle } from "./handle.js";
+import { LazyFrame, registerDataFrameFactory } from "./lazy-frame.js";
+import type { SpatialIndex } from "./spatial.js";
 import type {
   AllocateLineOptions,
   Bounds,
@@ -29,9 +29,13 @@ import type {
   SchemaField,
   SqlOptions,
   TriangulationBuffers,
+  TypedArrayResult,
   UnixDateFormat,
   WriteParquetOptions,
-} from "./types";
+} from "./types.js";
+import type { BinaryView, StringView } from "./views.js";
+
+export type ColumnarValue = TypedArrayResult | StringView | BinaryView;
 
 const DTYPE_U8 = 1;
 const DTYPE_U16 = 2;
@@ -318,7 +322,10 @@ export class DataFrame extends NativeHandle {
   static readCsv(path: string, opts?: CsvOptions): DataFrame {
     const lib = getNativeLib();
     const pathBytes = encodeUtf8(path);
-    const optsBytes = encodeJson(opts);
+    const normalizedOpts = opts?.allStrings
+      ? { ...opts, inferSchemaLength: 0 }
+      : opts;
+    const optsBytes = encodeJson(normalizedOpts);
     const h = lib.symbols.bp_read_csv(
       bufPtr(pathBytes),
       BigInt(pathBytes.byteLength),
@@ -656,6 +663,37 @@ export class DataFrame extends NativeHandle {
       throw new Error(`Column "${name}" not found in DataFrame`);
     }
     return new Column(field.name, field.dtype, () => this.handle);
+  }
+
+  /**
+   * Bulk-extracts all (or selected) columns into a plain JS record of `TypedArrayResult`
+   * (numeric/boolean), `StringView` (`String`), or `BinaryView` (`Binary`) values so the
+   * native `DataFrame` handle can be disposed immediately afterward.
+   */
+  toColumnar(columns?: readonly string[]): Record<string, ColumnarValue> {
+    const fields = this.schemaFields;
+    const targets = columns
+      ? columns.map((name) => {
+          const found = fields.find((f) => f.name === name);
+          if (!found) {
+            throw new Error(`Column "${name}" not found in DataFrame`);
+          }
+          return found;
+        })
+      : fields;
+
+    const out: Record<string, ColumnarValue> = {};
+    for (const f of targets) {
+      const col = new Column(f.name, f.dtype, () => this.handle);
+      if (f.dtype === "String") {
+        out[f.name] = col.toStringView();
+      } else if (f.dtype === "Binary") {
+        out[f.name] = col.toBinaryView();
+      } else {
+        out[f.name] = col.toTypedArray();
+      }
+    }
+    return out;
   }
 
   /**

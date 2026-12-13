@@ -45,6 +45,8 @@ import { DataFrame, SpatialIndex, NetworkGraph } from "@cosmkiwi/bun-polars";
 }
 ```
 
+_(TypeScript note: if your `tsconfig.json` defines a custom `"lib"` array, include `"ESNext.Disposable"` so `using` typechecks cleanly.)_
+
 > [!NOTE]
 > **Polars 2.x defaults (`py-2.2.0`):** Polars 2.x runs supported lazy `collect()` and SQL queries on the streaming engine (with partitioned group-bys, spilling joins, and automatic spill-to-disk on lazy scans) by default—pass `collect({ engine: "in-memory" })` to opt out (recommended for tiny, latency-sensitive queries where streaming setup adds ~250 µs/query), and inspect `lf.explain()` to verify pushdowns and plan behavior. For memory-constrained hosts or Docker/Kubernetes containers, prefer `LazyFrame.sinkParquet()` over `collect()` for large outputs, set `POLARS_OOC_MEMORY_BUDGET_MB` explicitly below the container/host limit, point `POLARS_TEMP_DIR` to a disk-backed volume (not RAM-backed `tmpfs`), optionally lower `POLARS_MAX_THREADS`, and set `MIMALLOC_PURGE_DELAY=0` on long-lived servers to return freed Rust heap pages promptly. Because streaming `JOIN` and `GROUP BY` do not preserve input row order, add an explicit `ORDER BY` when deterministic ordering is required, and pass typed integer arrays (`Int32Array` / `Uint32Array` / `BigInt64Array`) to `DataFrame.fromColumns()` for integer ID columns.
 >
