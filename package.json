@@ -18,6 +18,7 @@
     "benchmarks": "bun benchmarks/run.ts",
     "benchmarks:report": "bun benchmarks/generate-report.ts",
     "benchmarks:verify-report": "bun benchmarks/generate-report.ts --verify",
+    "bump": "bun scripts/bump-version.ts",
     "check:polars": "bun scripts/check-polars-update.ts"
   },
   "devDependencies": {
