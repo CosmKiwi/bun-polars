@@ -5,13 +5,21 @@
   "tsconfig": "tsconfig.json",
   "out": "docs-site",
   "readme": "README.md",
+  "projectDocuments": [
+    "docs/tabular-and-sql.md",
+    "docs/spatial.md",
+    "docs/network-graphs.md",
+    "docs/edge-wasm.md"
+  ],
   "includeVersion": true,
   "excludePrivate": true,
   "excludeProtected": true,
   "excludeInternal": true,
   "navigationLinks": {
-    "Rust Docs (spatial-core)": "./rust/cosmkiwi_spatial_core/index.html",
-    "Rust Docs (FFI)": "./rust/bun_polars_ffi/index.html",
+    "llms.txt": "https://cosmkiwi.github.io/bun-polars/llms.txt",
+    "Rust Docs (spatial-core)": "https://cosmkiwi.github.io/bun-polars/rust/cosmkiwi_spatial_core/index.html",
+    "Rust Docs (FFI)": "https://cosmkiwi.github.io/bun-polars/rust/bun_polars_ffi/index.html",
+    "Rust Docs (edge-wasm)": "https://cosmkiwi.github.io/bun-polars/rust/edge_spatial_wasm/index.html",
     "GitHub": "https://github.com/CosmKiwi/bun-polars"
   }
 }

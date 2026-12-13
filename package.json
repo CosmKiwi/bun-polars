@@ -14,6 +14,7 @@
     "test:contract": "bun test packages/bun-polars/test/contract",
     "typecheck": "bunx tsc --noEmit",
     "docs:ts": "bunx typedoc",
+    "docs:llms": "bun scripts/generate-llms-docs.ts",
     "docs:rust": "cargo doc --no-deps --workspace",
     "benchmarks": "bun benchmarks/run.ts",
     "benchmarks:report": "bun benchmarks/generate-report.ts",
