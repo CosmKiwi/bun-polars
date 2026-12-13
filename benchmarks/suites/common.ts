@@ -10,12 +10,23 @@ export interface BenchResult {
   benchmark: string;
   engine: string;
   medianMs: number;
-  p95Ms: number;
+  meanMs: number;
   minMs: number;
+  p95Ms: number;
+  maxMs: number;
   coldMs: number;
   rssMb: number;
   rows: number;
   checksum: number;
+}
+
+export interface MemorySample {
+  workload: string;
+  engine: string;
+  wallMs: number;
+  peakRssMb: number;
+  jsHeapMb: number;
+  nativeEstMb: number;
 }
 
 export function percentile(sorted: readonly number[], p: number): number {
@@ -55,13 +66,16 @@ export function timeBench<T extends { rows: number; checksum: number }>(
   }
 
   times.sort((a, b) => a - b);
+  const meanMs = times.reduce((acc, v) => acc + v, 0) / Math.max(1, times.length);
   return {
     suite,
     benchmark,
     engine,
     medianMs: Number(percentile(times, 50).toFixed(2)),
-    p95Ms: Number(percentile(times, 95).toFixed(2)),
+    meanMs: Number(meanMs.toFixed(2)),
     minMs: Number(times[0].toFixed(2)),
+    p95Ms: Number(percentile(times, 95).toFixed(2)),
+    maxMs: Number(times[times.length - 1].toFixed(2)),
     coldMs: Number(coldMs.toFixed(2)),
     rssMb: Number(peakRss.toFixed(1)),
     rows: last.rows,

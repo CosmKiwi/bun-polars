@@ -104,7 +104,9 @@ jobs:
 
       - name: Run Bun FFI & tooling tests
         if: needs.changes.outputs.code == 'true'
-        run: bun test packages/bun-polars/test scripts/
+        run: |
+          bun test packages/bun-polars/test scripts/
+          bun run benchmarks:verify-report
 
   cross-platform-ffi:
     name: Bun FFI tests (${{ matrix.os }})
