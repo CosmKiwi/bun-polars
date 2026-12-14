@@ -51,6 +51,14 @@ Hardened the FFI, SQL, and spatial foundations under concurrent and hostile work
 
 ## `0.2.x` — Spatial Completeness & SQL Ergonomics (Next)
 
+- **Exploratory & AI-Native DX (Discovery Alongside Bulk Columnar Speed):**
+  - *Small-result inspection helpers* (building on existing `df.row(index)` and `df.rows(offset?, len?)`, while keeping `toColumnar()` as the bulk hot path):
+    - `df.toRows({ offset?, limit? })` — ergonomic options-object alias for materializing small/aggregated summaries (`console.table(df.toRows({ limit: 20 }))`).
+    - `df.show(limit?)`, `df.toString()`, and `Bun.inspect.custom` — Polars-style aligned ASCII table preview (shape, column names, dtypes, first `N` rows) for immediate REPL/terminal feedback.
+    - Uniform scalar access (`col.get(i)`) across numeric, boolean, string, and binary columns so generic inspection loops don't have to branch between `StringView.get(i)` and `{ data, validity }.data[i]` (pure TS wrappers, zero Rust FFI changes).
+  - *Generated interactive `help()` & structured metadata:*
+    - `help(topic?)` / `df.help(method?)` / `lf.help(method?)` (with optional `{ format: "json" }` for AI agents and tooling), generated from the same TypeScript/JSDoc source of truth as `dist/*.d.ts` and `llms.txt` to avoid doc drift.
+  - *Docs:* Add an **"Inspecting Results"** section to `docs/tabular-and-sql.md` comparing single-row (`df.row(0)`), small summary (`df.rows()` / `df.toRows()` / `df.show()`), and bulk extraction (`df.toColumnar()`) side-by-side.
 - **Spatial Proximity, Centroids & Geometry Prep (`cosmkiwi-spatial-core`, native + `wasm32`):**
   - Zero new crate dependencies (`geo`, `rstar`, `wkb_io`), compiling cleanly to both multi-threaded native `bun:ffi` (`rayon`) and single-threaded `wasm32`:
     - `mode: "dominant"` on line-to-polygon allocation (1:1 highest-share `poly_id` per `row_idx`, plus mixed `Point` + `LineString` WKB support alongside `weights` and `clipped`).
@@ -67,7 +75,8 @@ Hardened the FFI, SQL, and spatial foundations under concurrent and hostile work
   - Add typed column-extractor shortcuts (e.g. `df.getStringView(name)`, `df.getBinaryView(name)`, and typed numeric accessors) to reduce manual casts when extracting columnar buffers.
 - **Polars 2.2 SQL Enhancements (`COPY TO`, `PIVOT`, Views/Macros):**
   - Contract tests for `COPY (...) TO`, `PIVOT`, and SQL views/macros.
-- **Additional Streaming Sinks:**
+- **Additional Streaming Sinks & Parquet Writer Options:**
+  - Expose `rowGroupSize?: number` on `WriteParquetOptions` (`writeParquet()` and `sinkParquet()`) for tuning row-group granularity and remote HTTP 206 Range / S3 / R2 pruning.
   - Add `LazyFrame.sinkCsv()` and `LazyFrame.sinkNdjson()` alongside `sinkParquet()` for out-of-core high-cardinality exports.
 
 ---

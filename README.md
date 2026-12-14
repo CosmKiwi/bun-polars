@@ -33,11 +33,11 @@ Run analytical SQL, process large geospatial datasets, apportion linear features
 ## Quickstart (Bun)
 
 ```ts
-import { DataFrame, SpatialIndex, NetworkGraph } from "@cosmkiwi/bun-polars";
+import { DataFrame, LazyFrame } from "@cosmkiwi/bun-polars";
 
 // Lazy Parquet scan -> Polars SQL -> streaming collect with deterministic disposal
 {
-  using raw = DataFrame.scanParquet("assets.parquet");
+  using raw = LazyFrame.scanParquet("assets.parquet");
   using filtered = raw.sql(
     `SELECT id, length_m FROM self WHERE status = 'ACTIVE'`,
   );
@@ -46,6 +46,16 @@ import { DataFrame, SpatialIndex, NetworkGraph } from "@cosmkiwi/bun-polars";
   // Bulk columnar TypedArray extraction (single memcpy, zero row-object materialization)
   const { data, validity } = df.getColumn("length_m").toTypedArray();
   console.log(df.height, data.length, validity?.length);
+}
+
+// Multi-table standalone SQL (no separate SQLContext class needed)
+{
+  using orders = LazyFrame.scanParquet("orders.parquet");
+  using customers = LazyFrame.scanParquet("customers.parquet");
+  LazyFrame.sql(
+    `SELECT o.id, c.region, o.total FROM orders o JOIN customers c ON o.cust_id = c.id`,
+    { orders, customers },
+  ).sinkParquet("out/joined.parquet", { compression: "zstd" });
 }
 ```
 
