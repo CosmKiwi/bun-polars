@@ -137,7 +137,25 @@ using result = orders
 
 ---
 
-## 4. Zero-Row-Object Columnar Extraction
+## 4. Inspecting Results vs. Bulk Columnar Extraction
+
+Choose the extraction method based on result size:
+
+| Pattern | API | Use When |
+| :--- | :--- | :--- |
+| **Single scalar / 1-row aggregate** | `df.row(0)` | `SELECT COUNT(*), SUM(...)` — returns `Record<string, unknown>` immediately |
+| **Small summary table** | `df.rows(offset?, len?)` | Debugging, `console.table(df.rows(0, 20))`, or < 1,000 aggregated rows |
+| **Millions of rows / binary packing** | `df.toColumnar(columns?)` | Bulk `TypedArray` / `StringView` / `BinaryView` extraction with zero JS row objects |
+
+```ts
+// 1. Single-row aggregate
+using stats = lf.sql("SELECT COUNT(*) AS n, SUM(amount) AS total FROM self").collect();
+const { n, total } = stats.row(0);
+
+// 2. Small grouped summary
+using byRegion = lf.sql("SELECT region, COUNT(*) AS n FROM self GROUP BY region").collect();
+console.table(byRegion.rows(0, 20));
+```
 
 ### `df.toColumnar()` — bulk extract and dispose immediately
 

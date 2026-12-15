@@ -209,6 +209,7 @@ jobs:
           bun scripts/pack-platform-pkg.ts \
             --mode sync-main \
             --version "$VER"
+          bun run docs:llms
 
           PUBLISH_FLAGS="--access public"
           if [[ "$VER" == *-* ]]; then

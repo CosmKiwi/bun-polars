@@ -11,6 +11,7 @@
   },
   "files": [
     "src/**/*.ts",
+    "llms.txt",
     "README.md",
     "LICENSE"
   ],

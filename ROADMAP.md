@@ -45,7 +45,7 @@ Hardened the FFI, SQL, and spatial foundations under concurrent and hostile work
 - **Columnar DX, Packaging & Docs (`0.2.0` / `0.2.1`):**
   - Added `df.toColumnar()`, `StringView` / `BinaryView` (with `equals(a, b)` and `byteAt(i)` for zero-string-decoding sorted-run packing), zero-scan `LazyFrame.columns` / `schema` / `schemaFields`, and `CsvOptions.allStrings` (`inferSchemaLength: 0` alias) for dirty raw CSV staging.
   - Added `NodeNext` ESM `dist/*.js` + `dist/*.d.ts` build (`bun run build:ts`) and tag-as-source-of-truth stamping in `.github/workflows/release.yml`.
-  - Added task-oriented Markdown guides (`docs/*.md`), `llms.txt` / `llms-full.txt` generation (`bun run docs:llms`), and repo-root `AGENTS.md`.
+  - Added task-oriented Markdown guides (`docs/*.md`, including **Inspecting Results** in `docs/tabular-and-sql.md`), AX-focused `llms.txt` (published to GitHub Pages and bundled inside the npm tarball) + `llms-full.txt` (`bun run docs:llms`), and repo-root `AGENTS.md`.
 
 ---
 
@@ -58,7 +58,7 @@ Hardened the FFI, SQL, and spatial foundations under concurrent and hostile work
     - Uniform scalar access (`col.get(i)`) across numeric, boolean, string, and binary columns so generic inspection loops don't have to branch between `StringView.get(i)` and `{ data, validity }.data[i]` (pure TS wrappers, zero Rust FFI changes).
   - *Generated interactive `help()` & structured metadata:*
     - `help(topic?)` / `df.help(method?)` / `lf.help(method?)` (with optional `{ format: "json" }` for AI agents and tooling), generated from the same TypeScript/JSDoc source of truth as `dist/*.d.ts` and `llms.txt` to avoid doc drift.
-  - *Docs:* Add an **"Inspecting Results"** section to `docs/tabular-and-sql.md` comparing single-row (`df.row(0)`), small summary (`df.rows()` / `df.toRows()` / `df.show()`), and bulk extraction (`df.toColumnar()`) side-by-side.
+  - *Docs:* Expand the **"Inspecting Results"** table in `docs/tabular-and-sql.md` with `df.toRows()` / `df.show()` once shipped, and add an end-to-end **Edge Parquet + WASM** recipe to `docs/edge-wasm.md` (`bun-polars` `geometryBounds()` + `ORDER BY` + `rowGroupSize` / `snappy` → R2 → `hyparquet` `parquetScan({ pruningFilter, parsers: { geometryFromBytes: b => b }, utf8: false })` → `@cosmkiwi/edge-spatial-wasm`).
 - **Spatial Proximity, Centroids & Geometry Prep (`cosmkiwi-spatial-core`, native + `wasm32`):**
   - Zero new crate dependencies (`geo`, `rstar`, `wkb_io`), compiling cleanly to both multi-threaded native `bun:ffi` (`rayon`) and single-threaded `wasm32`:
     - `mode: "dominant"` on line-to-polygon allocation (1:1 highest-share `poly_id` per `row_idx`, plus mixed `Point` + `LineString` WKB support alongside `weights` and `clipped`).
