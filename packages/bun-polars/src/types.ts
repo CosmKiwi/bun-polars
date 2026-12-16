@@ -39,6 +39,10 @@ export interface CsvOptions {
 export interface WriteParquetOptions {
   compression?: "zstd" | "snappy" | "gzip" | "uncompressed" | "lz4";
   compressionLevel?: number;
+  /** Target rows per Parquet row group (e.g., `50_000`–`100_000` for edge HTTP 206 Range / `hyparquet` pruning). */
+  rowGroupSize?: number;
+  /** Target uncompressed data page size in bytes (Polars default: `1_048_576` = 1 MB). */
+  dataPageSize?: number;
 }
 
 export type CollectEngine = "auto" | "streaming" | "in-memory";

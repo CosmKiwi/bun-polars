@@ -58,7 +58,7 @@ Hardened the FFI, SQL, and spatial foundations under concurrent and hostile work
     - Uniform scalar access (`col.get(i)`) across numeric, boolean, string, and binary columns so generic inspection loops don't have to branch between `StringView.get(i)` and `{ data, validity }.data[i]` (pure TS wrappers, zero Rust FFI changes).
   - *Generated interactive `help()` & structured metadata:*
     - `help(topic?)` / `df.help(method?)` / `lf.help(method?)` (with optional `{ format: "json" }` for AI agents and tooling), generated from the same TypeScript/JSDoc source of truth as `dist/*.d.ts` and `llms.txt` to avoid doc drift.
-  - *Docs:* Expand the **"Inspecting Results"** table in `docs/tabular-and-sql.md` with `df.toRows()` / `df.show()` once shipped, and add an end-to-end **Edge Parquet + WASM** recipe to `docs/edge-wasm.md` (`bun-polars` `geometryBounds()` + `ORDER BY` + `rowGroupSize` / `snappy` → R2 → `hyparquet` `parquetScan({ pruningFilter, parsers: { geometryFromBytes: b => b }, utf8: false })` → `@cosmkiwi/edge-spatial-wasm`).
+  - *Docs:* Expand the **"Inspecting Results"** table in `docs/tabular-and-sql.md` with `df.toRows()` / `df.show()` once shipped.
 - **Spatial Proximity, Centroids & Geometry Prep (`cosmkiwi-spatial-core`, native + `wasm32`):**
   - Zero new crate dependencies (`geo`, `rstar`, `wkb_io`), compiling cleanly to both multi-threaded native `bun:ffi` (`rayon`) and single-threaded `wasm32`:
     - `mode: "dominant"` on line-to-polygon allocation (1:1 highest-share `poly_id` per `row_idx`, plus mixed `Point` + `LineString` WKB support alongside `weights` and `clipped`).
@@ -80,7 +80,7 @@ Hardened the FFI, SQL, and spatial foundations under concurrent and hostile work
   - `df.validate(contract)` — pure-TypeScript validator over a JSON-serializable `DataContract` (structural column rules + restricted SQL boolean predicates such as `"valid_to >= valid_from"`) compiled into a single batched `policy: "restricted"` SQL pass + `df.profile()`, returning a `ValidationReport` with failure counts and sample offending rows.
   - `diffProfile(baseline, current, tolerances)` — pure-TypeScript drift comparison over two `DataFrameProfile` JSON snapshots (defaulting to `"warn"` severity) to catch sentinel flooding, join fan-outs, and schema/cardinality drift.
 - **Additional Streaming Sinks & Parquet Writer Options:**
-  - Expose `rowGroupSize?: number` on `WriteParquetOptions` (`writeParquet()` and `sinkParquet()`) for tuning row-group granularity and remote HTTP 206 Range / S3 / R2 pruning.
+  - *(Implemented on `dev` for `0.2.2`)* `rowGroupSize?: number` and `dataPageSize?: number` on `WriteParquetOptions` (`writeParquet()` and `sinkParquet()`) plus the end-to-end `bun-polars` → R2 → `hyparquet` → `@cosmkiwi/edge-spatial-wasm` recipe in `docs/edge-wasm.md`.
   - Add `LazyFrame.sinkCsv()` and `LazyFrame.sinkNdjson()` alongside `sinkParquet()` for out-of-core high-cardinality exports.
 
 ---

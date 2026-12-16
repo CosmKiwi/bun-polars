@@ -122,15 +122,115 @@ try {
 
 ---
 
+## 4. End-to-End Edge Pattern: `bun-polars` → R2 → `hyparquet` → `@cosmkiwi/edge-spatial-wasm`
+
+For 100 MB+ datasets on Cloudflare R2 where you want HTTP 206 Range pruning without bundling a SQL engine into a Worker:
+
+### Step 1: Produce sorted, single-page row groups offline in Bun (`@cosmkiwi/bun-polars`)
+
+```ts
+import { LazyFrame } from "@cosmkiwi/bun-polars";
+
+// Sort by your query/spatial keys and cap rowGroupSize <= 100_000 so numeric columns
+// stay within Polars' 1 MB default data page (preserving zero-copy TypedArrays in hyparquet).
+// Use "snappy" for R2 -> Cloudflare Worker CPU budgets (built into hyparquet, 0 extra deps),
+// or "zstd" for direct browser downloads.
+using raw = LazyFrame.scanParquet("data/zones.parquet");
+raw
+  .sql("SELECT zone_id, min_x, min_y, max_x, max_y, geom_wkb FROM self ORDER BY min_x, min_y, zone_id")
+  .sinkParquet("dist/zones_snappy.parquet", {
+    compression: "snappy",
+    rowGroupSize: 50_000,
+  });
+```
+
+### Step 2: Range-read in a Cloudflare Worker (`hyparquet`) and compute in WASM
+
+```ts
+import { parquetMetadataAsync, parquetScan, type AsyncBuffer, type FileMetaData } from "hyparquet";
+import init, { SpatialIndex } from "@cosmkiwi/edge-spatial-wasm";
+
+// Cache only parsed FileMetaData per immutable content-hashed R2 key (never cache raw row-group buffers at module scope).
+const metaCache = new Map<string, FileMetaData>();
+
+function packWkbColumn(wkbs: ArrayLike<Uint8Array | undefined>) {
+  const offsets = new Uint32Array(wkbs.length + 1);
+  let total = 0;
+  for (let i = 0; i < wkbs.length; i++) {
+    total += wkbs[i]?.byteLength ?? 0;
+    offsets[i + 1] = total;
+  }
+  const data = new Uint8Array(total);
+  for (let i = 0; i < wkbs.length; i++) {
+    const w = wkbs[i];
+    if (w && w.byteLength > 0) data.set(w, offsets[i]);
+  }
+  return { data, offsets };
+}
+
+export async function lookupZoneInWorker(bucket: R2Bucket, key: string, lon: number, lat: number) {
+  await init();
+  const head = await bucket.head(key);
+  if (!head) return null;
+
+  const file: AsyncBuffer = {
+    byteLength: head.size,
+    async slice(start, end = head.size) {
+      const obj = await bucket.get(key, { range: { offset: start, length: end - start } });
+      return obj ? obj.arrayBuffer() : new ArrayBuffer(0);
+    },
+  };
+
+  let metadata = metaCache.get(key);
+  if (!metadata) {
+    metadata = await parquetMetadataAsync(file, { initialFetchSize: 1024 * 1024 });
+    metaCache.set(key, metadata);
+  }
+
+  // Prune row groups via min/max stats without downloading min_x/max_x/min_y/max_y columns
+  const scan = await parquetScan({
+    file,
+    metadata,
+    columns: ["zone_id", "geom_wkb"],
+    pruningFilter: {
+      max_x: { $gte: lon },
+      min_x: { $lte: lon },
+      max_y: { $gte: lat },
+      min_y: { $lte: lat },
+    },
+    parsers: { geometryFromBytes: (b) => b, geographyFromBytes: (b) => b },
+    utf8: false, // keeps unannotated BYTE_ARRAY WKB as Uint8Array; String columns still decode as strings
+  });
+
+  for (const { rowStart, rowEnd } of scan.ranges) {
+    const ids = (await scan.readColumn({ column: "zone_id", rowStart, rowEnd })) as string[];
+    const wkbs = (await scan.readColumn({ column: "geom_wkb", rowStart, rowEnd })) as (Uint8Array | undefined)[];
+    const { data, offsets } = packWkbColumn(wkbs);
+    const idx = SpatialIndex.fromWkb(ids, data, offsets);
+    try {
+      const hit = idx.lookupPoint(lon, lat);
+      if (hit !== undefined) return hit;
+    } finally {
+      idx.free();
+    }
+  }
+  return null;
+}
+```
+
+---
+
 ## Quick API Reference
 
 | Export | Purpose |
 |---|---|
 | `NetworkGraph.fromBytes(csrBytes)` | Deserialize `.graph.bin` CSR buffer |
 | `graph.numNodes()` / `graph.numEdges()` | Graph dimensions |
+| `graph.traceReachableEdgeIds(seeds, dir, maxDist?, maxHops?)` | Zero-JSON `Uint32Array` of reachable edge indices |
+| `graph.connectedComponentIds()` | Zero-JSON `Uint32Array` of per-edge component IDs |
 | `graph.traceJson(seeds, dir, maxDist?, maxHops?)` | Reachability, hop count, network distance JSON |
 | `graph.connectedComponentsJson()` | Component IDs, sizes, isolation flags JSON |
-| `graph.shortestPathJson(fromNode, toNode)` | A* shortest path JSON |
+| `graph.shortestPathJson(fromNode, toNode)` | Shortest-path routing JSON |
 | `SpatialIndex.fromWkb(ids, wkbData, offsets)` | Build R-Tree from packed WKB buffers |
 | `idx.lookupPoint(x, y)` | Single point-in-polygon lookup |
 | `idx.queryPointsJson(xs, ys)` | Batch point-in-polygon lookup JSON |

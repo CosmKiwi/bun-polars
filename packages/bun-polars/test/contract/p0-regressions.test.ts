@@ -110,12 +110,23 @@ describe("P0 bug regression suite", () => {
     expect(sp!.totalCost).toBeCloseTo(5, 6);
   });
 
-  test("#5 writeParquet validates and honors compressionLevel", () => {
+  test("#5 writeParquet and sinkParquet validate and honor compressionLevel and rowGroupSize", () => {
     const dir = mkdtempSync(join(tmpdir(), "bp-p0-"));
     try {
-      using df = DataFrame.fromColumns({ a: new Int32Array([1, 2, 3]) });
+      using df = DataFrame.fromColumns({ a: new Int32Array([1, 2, 3, 4, 5, 6]) });
       const outPath = join(dir, "zstd3.parquet");
-      df.writeParquet(outPath, { compression: "zstd", compressionLevel: 3 });
+      df.writeParquet(outPath, {
+        compression: "zstd",
+        compressionLevel: 3,
+        rowGroupSize: 2,
+        dataPageSize: 65_536,
+      });
+
+      const sinkPath = join(dir, "snappy-sink.parquet");
+      df.lazy().sinkParquet(sinkPath, { compression: "snappy", rowGroupSize: 3 });
+
+      using roundtripped = DataFrame.readParquet(sinkPath);
+      expect(roundtripped.height).toBe(6);
 
       expect(() =>
         df.writeParquet(join(dir, "bad.parquet"), {
@@ -123,6 +134,10 @@ describe("P0 bug regression suite", () => {
           compressionLevel: 99,
         }),
       ).toThrow();
+
+      expect(() =>
+        df.writeParquet(join(dir, "bad-rgs.parquet"), { rowGroupSize: 0 }),
+      ).toThrow(/rowGroupSize/i);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

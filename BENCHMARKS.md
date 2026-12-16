@@ -6,7 +6,7 @@ Programmatically generated from [`benchmarks/results/latest.json`](./benchmarks/
 
 ## Environment & Methodology
 
-- **Package Version:** `@cosmkiwi/bun-polars@0.2.1` (commit `a9661bc`)
+- **Package Version:** `@cosmkiwi/bun-polars@0.2.1` (commit `7b4935f`)
 - **Hardware / OS:** AMD Ryzen 7 5825U with Radeon Graphics (16 logical cores, 28 GB RAM) on `linux-x64`
 - **Toolchains:** Bun `1.4.5` · Rust `1.100.0 (0ef1bc386 2026-11-09)` · Native build: `release` (`mimalloc`)
 - **Engine Versions:** `bun-polars` (Rust Polars `py-2.2.0`) · `@cosmkiwi/edge-spatial-wasm` `0.2.1` · `nodejs-polars` `0.26.2` · `python-polars` `2.2.0` · `duckdb` `2.0.1`
@@ -17,21 +17,21 @@ Programmatically generated from [`benchmarks/results/latest.json`](./benchmarks/
 
 ## Executive Summary (Pivoted)
 
-Measured on `linux-x64` (AMD Ryzen 7 5825U with Radeon Graphics, 16 threads, Bun `1.4.5`, `release` with `mimalloc`, 2 warmup + 10 timed runs, commit `a9661bc`):
+Measured on `linux-x64` (AMD Ryzen 7 5825U with Radeon Graphics, 16 threads, Bun `1.4.5`, `release` with `mimalloc`, 2 warmup + 10 timed runs, commit `7b4935f`):
 
 - **Versions:** `@cosmkiwi/bun-polars@0.2.1` (Rust Polars `py-2.2.0`) · `@cosmkiwi/edge-spatial-wasm` `0.2.1` · `nodejs-polars` `0.26.2` · `python-polars` `2.2.0` · `duckdb` `2.0.1`
 
 | Benchmark | `@cosmkiwi/bun-polars` | `nodejs-polars` / JS | Python Polars | DuckDB |
 | :--- | ---: | ---: | ---: | ---: |
-| **Q1: Scan + Filter + Agg (6M lineitem)** | **22.0 ms** | 40.4 ms | 22.3 ms | 29.4 ms |
-| **Q2: High-Card GroupBy (200k keys)** | **134.5 ms** | 162.2 ms | 128.6 ms | 109.3 ms |
-| **Q3: 3-Way Join + GroupBy (TPC-H)** | **58.5 ms** · 470 MB isolated peak RSS | 166.6 ms | 150.0 ms · 484 MB isolated peak RSS | 69.7 ms · 407 MB isolated peak RSS |
-| **Q4: Filter → Zstd Parquet Sink (1.7M)** | **128.7 ms** · 469 MB isolated peak RSS | 322.6 ms | 124.7 ms | 181.6 ms |
-| **B1: Extract 1.5M `f64` + UTF-8 to JS** | **31.3 ms** · 169 MB isolated peak RSS | 192.8 ms (`toArray`) / 3203.8 ms (`toRecords`, 715 MB isolated peak RSS) | — | — |
-| **B2: Extract 250k `f64` + WKB Binary** | **13.1 ms** | Unsupported | — | — |
-| **S1: Point-in-Polygon (250k × 100)** | **15.4 ms** (`rstar`) · 81 MB isolated peak RSS | 47.0 ms (JS ray-cast) | — | 197.0 ms (`spatial`) |
-| **S2: Line-to-Polygon Clip (50k × 100)** | **37.3 ms** (`geo`) | — | — | — |
-| **S3: Network Trace + Flow + CSR (100k)** | **23.2 ms** (`petgraph`) | 7.0 ms (JS BFS only) | — | — |
+| **Q1: Scan + Filter + Agg (6M lineitem)** | **22.3 ms** | 39.4 ms | 22.0 ms | 29.4 ms |
+| **Q2: High-Card GroupBy (200k keys)** | **131.4 ms** | 160.0 ms | 128.7 ms | 106.8 ms |
+| **Q3: 3-Way Join + GroupBy (TPC-H)** | **59.3 ms** · 447 MB isolated peak RSS | 169.1 ms | 151.5 ms · 471 MB isolated peak RSS | 71.3 ms · 399 MB isolated peak RSS |
+| **Q4: Filter → Zstd Parquet Sink (1.7M)** | **130.3 ms** · 460 MB isolated peak RSS | 360.7 ms | 126.0 ms | 178.4 ms |
+| **B1: Extract 1.5M `f64` + UTF-8 to JS** | **30.9 ms** · 177 MB isolated peak RSS | 193.3 ms (`toArray`) / 2449.6 ms (`toRecords`, 714 MB isolated peak RSS) | — | — |
+| **B2: Extract 250k `f64` + WKB Binary** | **12.0 ms** | Unsupported | — | — |
+| **S1: Point-in-Polygon (250k × 100)** | **14.1 ms** (`rstar`) · 87 MB isolated peak RSS | 47.1 ms (JS ray-cast) | — | 197.6 ms (`spatial`) |
+| **S2: Line-to-Polygon Clip (50k × 100)** | **36.4 ms** (`geo`) | — | — | — |
+| **S3: Network Trace + Flow + CSR (100k)** | **22.4 ms** (`petgraph`) | 7.9 ms (JS BFS only) | — | — |
 
 _Note: Memory figures above are isolated per-process peak RSS (whole MB). `—` indicates no comparable benchmark was run for that engine. On `S3`, `JS BFS only` performs unweighted reachability whereas `bun-polars` builds the graph, traces via Dijkstra, accumulates flow, and serializes a 1.7 MB `.graph.bin` CSR buffer._
 
@@ -39,9 +39,9 @@ _Note: Memory figures above are isolated per-process peak RSS (whole MB). `—` 
 
 | WASM Benchmark | Median (ms) | p95 (ms) | Cold (ms) |
 | :--- | ---: | ---: | ---: |
-| **W1: CSR `.graph.bin` Deserialize (100k edges / 1.7 MB)** | **1.3** | 1.4 | 5.3 |
-| **W2: Network Trace (100k edges)** | **21.8** | 23.2 | 33.7 |
-| **W3: Point-in-Polygon (50k × 100 zones)** | **10.3** | 10.7 | 14.5 |
+| **W1: CSR `.graph.bin` Deserialize (100k edges / 1.7 MB)** | **1.3** | 1.4 | 8.4 |
+| **W2: Network Trace (100k edges)** | **21.3** | 22.9 | 33.7 |
+| **W3: Point-in-Polygon (50k × 100 zones)** | **10.3** | 11.3 | 14.7 |
 
 ---
 
@@ -49,22 +49,22 @@ _Note: Memory figures above are isolated per-process peak RSS (whole MB). `—` 
 
 | Benchmark | Engine | Median (ms) | Mean (ms) | Min (ms) | p95 (ms) | Max (ms) | Cold (ms) | Rows | Parity |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
-| Q1: Scan + Filter + Agg (lineitem) | bun-polars | **22.0** | 22.2 | 20.6 | 24.3 | 24.3 | 76.9 | 739,781 | PASS |
-| Q1: Scan + Filter + Agg (lineitem) | python-polars | **22.3** | 22.8 | 21.2 | 24.8 | 24.8 | 44.9 | 739,781 | PASS |
-| Q1: Scan + Filter + Agg (lineitem) | duckdb | **29.4** | 29.6 | 28.8 | 31.2 | 31.2 | 46.2 | 739,781 | PASS |
-| Q1: Scan + Filter + Agg (lineitem) | nodejs-polars | **40.4** | 40.1 | 37.9 | 41.5 | 41.5 | 70.9 | 739,781 | PASS |
-| Q2: High-Card GroupBy (l_partkey) | duckdb | **109.3** | 109.7 | 105.9 | 118.1 | 118.1 | 125.3 | 200,000 | PASS |
-| Q2: High-Card GroupBy (l_partkey) | python-polars | **128.6** | 129.2 | 123.2 | 139.9 | 139.9 | 148.9 | 200,000 | PASS |
-| Q2: High-Card GroupBy (l_partkey) | bun-polars | **134.5** | 140.9 | 126.3 | 173.5 | 173.5 | 197.5 | 200,000 | PASS |
-| Q2: High-Card GroupBy (l_partkey) | nodejs-polars | **162.2** | 165.9 | 154.1 | 198.9 | 198.9 | 173.1 | 200,000 | PASS |
-| Q3: 3-Way Join + GroupBy (TPC-H) | bun-polars | **58.5** | 58.4 | 56.3 | 60.6 | 60.6 | 80.4 | 1,214,743 | PASS |
-| Q3: 3-Way Join + GroupBy (TPC-H) | duckdb | **69.7** | 70.8 | 68.2 | 74.6 | 74.6 | 68.7 | 1,214,743 | PASS |
-| Q3: 3-Way Join + GroupBy (TPC-H) | python-polars | **150.0** | 150.6 | 145.3 | 156.1 | 156.1 | 186.1 | 1,214,743 | PASS |
-| Q3: 3-Way Join + GroupBy (TPC-H) | nodejs-polars | **166.6** | 169.8 | 163.0 | 185.0 | 185.0 | 202.6 | 1,214,743 | PASS |
-| Q4: Filter -> Zstd Parquet Sink | python-polars | **124.7** | 128.0 | 123.6 | 150.8 | 150.8 | 169.4 | 1,714,588 | PASS |
-| Q4: Filter -> Zstd Parquet Sink | bun-polars | **128.7** | 130.2 | 123.4 | 148.5 | 148.5 | 194.7 | 1,714,588 | PASS |
-| Q4: Filter -> Zstd Parquet Sink | duckdb | **181.6** | 183.1 | 175.5 | 190.8 | 190.8 | 193.1 | 1,714,588 | PASS |
-| Q4: Filter -> Zstd Parquet Sink | nodejs-polars | **322.6** | 322.8 | 317.1 | 329.5 | 329.5 | 313.9 | 1,714,588 | PASS |
+| Q1: Scan + Filter + Agg (lineitem) | python-polars | **22.0** | 22.4 | 21.6 | 25.1 | 25.1 | 120.4 | 739,781 | PASS |
+| Q1: Scan + Filter + Agg (lineitem) | bun-polars | **22.3** | 22.4 | 21.5 | 23.2 | 23.2 | 107.4 | 739,781 | PASS |
+| Q1: Scan + Filter + Agg (lineitem) | duckdb | **29.4** | 29.4 | 28.2 | 30.5 | 30.5 | 109.8 | 739,781 | PASS |
+| Q1: Scan + Filter + Agg (lineitem) | nodejs-polars | **39.4** | 39.8 | 38.3 | 42.9 | 42.9 | 175.5 | 739,781 | PASS |
+| Q2: High-Card GroupBy (l_partkey) | duckdb | **106.8** | 108.6 | 105.6 | 116.4 | 116.4 | 159.8 | 200,000 | PASS |
+| Q2: High-Card GroupBy (l_partkey) | python-polars | **128.7** | 129.4 | 125.3 | 137.7 | 137.7 | 180.9 | 200,000 | PASS |
+| Q2: High-Card GroupBy (l_partkey) | bun-polars | **131.4** | 140.9 | 126.7 | 168.4 | 168.4 | 239.4 | 200,000 | PASS |
+| Q2: High-Card GroupBy (l_partkey) | nodejs-polars | **160.0** | 163.2 | 155.7 | 193.3 | 193.3 | 211.7 | 200,000 | PASS |
+| Q3: 3-Way Join + GroupBy (TPC-H) | bun-polars | **59.3** | 59.5 | 57.4 | 61.8 | 61.8 | 93.8 | 1,214,743 | PASS |
+| Q3: 3-Way Join + GroupBy (TPC-H) | duckdb | **71.3** | 72.0 | 69.2 | 77.2 | 77.2 | 112.9 | 1,214,743 | PASS |
+| Q3: 3-Way Join + GroupBy (TPC-H) | python-polars | **151.5** | 152.1 | 146.9 | 157.7 | 157.7 | 218.0 | 1,214,743 | PASS |
+| Q3: 3-Way Join + GroupBy (TPC-H) | nodejs-polars | **169.1** | 172.6 | 162.8 | 210.1 | 210.1 | 245.2 | 1,214,743 | PASS |
+| Q4: Filter -> Zstd Parquet Sink | python-polars | **126.0** | 133.5 | 123.7 | 203.4 | 203.4 | 185.1 | 1,714,588 | PASS |
+| Q4: Filter -> Zstd Parquet Sink | bun-polars | **130.3** | 136.6 | 119.6 | 200.5 | 200.5 | 259.8 | 1,714,588 | PASS |
+| Q4: Filter -> Zstd Parquet Sink | duckdb | **178.4** | 180.1 | 171.4 | 191.0 | 191.0 | 263.0 | 1,714,588 | PASS |
+| Q4: Filter -> Zstd Parquet Sink | nodejs-polars | **360.7** | 365.5 | 352.0 | 397.4 | 397.4 | 494.9 | 1,714,588 | PASS |
 
 ## 2. Host-Language Bulk Columnar Extraction (`B1`–`B2`)
 
@@ -72,10 +72,10 @@ Compares bulk columnar `TypedArray` / packed binary transfer (single `memcpy`, z
 
 | Benchmark | Engine | Median (ms) | Mean (ms) | Min (ms) | p95 (ms) | Max (ms) | Cold (ms) | Rows | Parity |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
-| B1: Extract 1.5M f64 + UTF-8 to JS | bun-polars | **31.3** | 32.2 | 29.0 | 39.0 | 39.0 | 59.1 | 1,500,000 | PASS |
-| B1: Extract 1.5M f64 + UTF-8 to JS | nodejs-polars (toArray) | **192.8** | 220.2 | 179.3 | 315.3 | 315.3 | 215.0 | 1,500,000 | PASS |
-| B1: Extract 1.5M f64 + UTF-8 to JS | nodejs-polars (toRecords) | **3203.8** | 3203.8 | 3203.8 | 3203.8 | 3203.8 | 3203.8 | 1,500,000 | PASS |
-| B2: Extract 250k f64 + WKB Binary | bun-polars | **13.1** | 13.3 | 12.8 | 14.7 | 14.7 | 21.6 | 250,000 | PASS |
+| B1: Extract 1.5M f64 + UTF-8 to JS | bun-polars | **30.9** | 32.0 | 28.6 | 39.5 | 39.5 | 54.7 | 1,500,000 | PASS |
+| B1: Extract 1.5M f64 + UTF-8 to JS | nodejs-polars (toArray) | **193.3** | 194.2 | 185.6 | 203.2 | 203.2 | 199.7 | 1,500,000 | PASS |
+| B1: Extract 1.5M f64 + UTF-8 to JS | nodejs-polars (toRecords) | **2449.6** | 2449.6 | 2449.6 | 2449.6 | 2449.6 | 2449.6 | 1,500,000 | PASS |
+| B2: Extract 250k f64 + WKB Binary | bun-polars | **12.0** | 13.9 | 11.2 | 25.9 | 25.9 | 57.8 | 250,000 | PASS |
 
 ## 3. Small-Query Dispatch Microbenchmark (`B3`)
 
@@ -83,8 +83,8 @@ Measures 1,000 tiny 75-row query dispatches (not representative of large analyti
 
 | Benchmark | Engine | Median (ms) | Mean (ms) | Min (ms) | p95 (ms) | Max (ms) | Cold (ms) | Rows | Parity |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
-| B3: 1,000x small query dispatch | nodejs-polars | **101.1** | 101.2 | 95.9 | 109.8 | 109.8 | 109.9 | 75,500 | PASS |
-| B3: 1,000x small query dispatch | bun-polars | **260.1** | 261.2 | 255.1 | 274.2 | 274.2 | 265.3 | 75,500 | PASS |
+| B3: 1,000x small query dispatch | nodejs-polars | **105.1** | 106.6 | 101.7 | 115.9 | 115.9 | 118.5 | 75,500 | PASS |
+| B3: 1,000x small query dispatch | bun-polars | **256.4** | 257.5 | 252.7 | 261.9 | 261.9 | 261.4 | 75,500 | PASS |
 
 ## 4. Native Geospatial & Network (`S1`–`S3`)
 
@@ -92,12 +92,12 @@ _Note on `S3` scope:_ `JS baseline (BFS)` runs unweighted BFS reachability only,
 
 | Benchmark | Engine | Median (ms) | Mean (ms) | Min (ms) | p95 (ms) | Max (ms) | Cold (ms) | Rows | Parity |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
-| S1: Point-in-Polygon (250k x 100) | bun-polars (Rust rstar) | **15.4** | 15.8 | 14.9 | 17.4 | 17.4 | 22.0 | 250,000 | PASS |
-| S1: Point-in-Polygon (250k x 100) | JS baseline (ray-cast) | **47.0** | 47.0 | 46.6 | 47.4 | 47.4 | 53.5 | 250,000 | PASS |
-| S1: Point-in-Polygon (250k x 100) | duckdb-spatial | **197.0** | 198.1 | 197.0 | 199.2 | 199.2 | 202.7 | 250,000 | PASS |
-| S2: Line-to-Polygon Clip (50k x 100) | bun-polars (Rust geo) | **37.3** | 37.9 | 36.6 | 41.2 | 41.2 | 45.1 | 70,586 | PASS |
-| S3: Network Trace + Flow + CSR (100k) | JS baseline (BFS) | **7.0** | 6.6 | 5.3 | 8.3 | 8.3 | 15.4 | 97,861 | PASS |
-| S3: Network Trace + Flow + CSR (100k) | bun-polars (Rust petgraph) | **23.2** | 25.6 | 22.6 | 32.2 | 32.2 | 33.6 | 97,861 | PASS |
+| S1: Point-in-Polygon (250k x 100) | bun-polars (Rust rstar) | **14.1** | 14.6 | 13.6 | 16.9 | 16.9 | 53.2 | 250,000 | PASS |
+| S1: Point-in-Polygon (250k x 100) | JS baseline (ray-cast) | **47.1** | 47.4 | 46.0 | 49.2 | 49.2 | 56.7 | 250,000 | PASS |
+| S1: Point-in-Polygon (250k x 100) | duckdb-spatial | **197.6** | 198.1 | 197.6 | 198.5 | 198.5 | 197.5 | 250,000 | PASS |
+| S2: Line-to-Polygon Clip (50k x 100) | bun-polars (Rust geo) | **36.4** | 37.1 | 35.4 | 41.7 | 41.7 | 70.0 | 70,704 | PASS |
+| S3: Network Trace + Flow + CSR (100k) | JS baseline (BFS) | **7.9** | 8.6 | 5.0 | 12.0 | 12.0 | 15.0 | 97,861 | PASS |
+| S3: Network Trace + Flow + CSR (100k) | bun-polars (Rust petgraph) | **22.4** | 23.2 | 21.3 | 27.0 | 27.0 | 60.4 | 97,861 | PASS |
 
 ## 5. Independent `@cosmkiwi/edge-spatial-wasm` (`W1`–`W3`, `wasm32` Single-Threaded)
 
@@ -105,9 +105,9 @@ Executed directly against the single-threaded `wasm32` package (~657 KB raw `.wa
 
 | Benchmark | Engine | Median (ms) | Mean (ms) | Min (ms) | p95 (ms) | Max (ms) | Cold (ms) | Rows | Parity |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
-| W1: WASM CSR Deserialize (100k edges) | edge-spatial-wasm | **1.3** | 1.3 | 1.3 | 1.4 | 1.4 | 5.3 | 2,100,024 | PASS |
-| W2: WASM Network Trace (100k edges) | edge-spatial-wasm | **21.8** | 21.9 | 21.3 | 23.2 | 23.2 | 33.7 | 97,861 | PASS |
-| W3: WASM Point-in-Polygon (50k x 100) | edge-spatial-wasm | **10.3** | 10.4 | 10.2 | 10.7 | 10.7 | 14.5 | 50,000 | PASS |
+| W1: WASM CSR Deserialize (100k edges) | edge-spatial-wasm | **1.3** | 1.3 | 1.2 | 1.4 | 1.4 | 8.4 | 2,100,024 | PASS |
+| W2: WASM Network Trace (100k edges) | edge-spatial-wasm | **21.3** | 21.6 | 20.9 | 22.9 | 22.9 | 33.7 | 97,861 | PASS |
+| W3: WASM Point-in-Polygon (50k x 100) | edge-spatial-wasm | **10.3** | 10.4 | 10.0 | 11.3 | 11.3 | 14.7 | 50,000 | PASS |
 
 ## 6. Isolated Per-Process Peak Memory Profile
 
@@ -115,13 +115,13 @@ Each row executes in a **fresh isolated subprocess** so large allocations in one
 
 | Workload | Engine | Cold Wall (ms) | Isolated Peak RSS (MB) | JS Heap (MB) | Native / Other RSS (MB) |
 | :--- | :--- | ---: | ---: | ---: | ---: |
-| Q3: 3-Way Join + GroupBy | bun-polars | 184.1 | **470** | 1 | 468 |
-| Q3: 3-Way Join + GroupBy | python-polars | 223.7 | **484** | 0 | 484 |
-| Q3: 3-Way Join + GroupBy | duckdb | 185.1 | **407** | 0 | 407 |
-| Q4: Filter -> Zstd Sink | bun-polars | 222.8 | **469** | 1 | 467 |
-| B1: Extract 1.5M f64 + UTF-8 | bun-polars | 63.0 | **169** | 30 | 140 |
-| B1: Extract 1.5M f64 + UTF-8 | nodejs-polars (toRecords) | 755.6 | **715** | 48 | 668 |
-| S1: Point-in-Polygon (250k x 100) | bun-polars (rstar) | 22.3 | **81** | 1 | 79 |
+| Q3: 3-Way Join + GroupBy | bun-polars | 186.2 | **447** | 1 | 446 |
+| Q3: 3-Way Join + GroupBy | python-polars | 266.8 | **471** | 0 | 471 |
+| Q3: 3-Way Join + GroupBy | duckdb | 242.2 | **399** | 0 | 399 |
+| Q4: Filter -> Zstd Sink | bun-polars | 259.2 | **460** | 1 | 459 |
+| B1: Extract 1.5M f64 + UTF-8 | bun-polars | 64.3 | **177** | 30 | 147 |
+| B1: Extract 1.5M f64 + UTF-8 | nodejs-polars (toRecords) | 767.1 | **714** | 48 | 667 |
+| S1: Point-in-Polygon (250k x 100) | bun-polars (rstar) | 21.4 | **87** | 1 | 86 |
 
 ---
 

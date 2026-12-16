@@ -47,6 +47,8 @@ pub struct CsvOpts {
 pub struct WriteParquetOpts {
     pub compression: Option<String>,
     pub compression_level: Option<i32>,
+    pub row_group_size: Option<usize>,
+    pub data_page_size: Option<usize>,
 }
 
 #[derive(Debug, Serialize)]
@@ -198,17 +200,34 @@ pub fn write_parquet(
 ) -> Result<(), String> {
     let compression = parse_parquet_compression(opts)?;
     let file = File::create(path).map_err(|e| format!("failed to create parquet '{path}': {e}"))?;
-    ParquetWriter::new(file)
-        .with_compression(compression)
-        .finish(df)
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    let mut writer = ParquetWriter::new(file).with_compression(compression);
+    if let Some(rgs) = opts.row_group_size {
+        if rgs == 0 {
+            return Err("rowGroupSize must be >= 1".to_string());
+        }
+        writer = writer.with_row_group_size(Some(rgs));
+    }
+    if let Some(dps) = opts.data_page_size {
+        if dps == 0 {
+            return Err("dataPageSize must be >= 1".to_string());
+        }
+        writer = writer.with_data_page_size(Some(dps));
+    }
+    writer.finish(df).map(|_| ()).map_err(|e| e.to_string())
 }
 
 pub fn sink_parquet(lf: LazyFrame, path: &str, opts: &WriteParquetOpts) -> Result<(), String> {
     let compression = parse_parquet_compression(opts)?;
+    if opts.row_group_size == Some(0) {
+        return Err("rowGroupSize must be >= 1".to_string());
+    }
+    if opts.data_page_size == Some(0) {
+        return Err("dataPageSize must be >= 1".to_string());
+    }
     let write_opts = ParquetWriteOptions {
         compression,
+        row_group_size: opts.row_group_size,
+        data_page_size: opts.data_page_size,
         ..Default::default()
     };
     let dest = SinkDestination::File {
@@ -439,6 +458,7 @@ mod tests {
         let zstd = parse_parquet_compression(&WriteParquetOpts {
             compression: Some("zstd".to_string()),
             compression_level: Some(3),
+            ..Default::default()
         })
         .unwrap();
         assert_eq!(
@@ -449,6 +469,7 @@ mod tests {
         let gzip = parse_parquet_compression(&WriteParquetOpts {
             compression: Some("gzip".to_string()),
             compression_level: Some(6),
+            ..Default::default()
         })
         .unwrap();
         assert_eq!(
@@ -460,6 +481,7 @@ mod tests {
             parse_parquet_compression(&WriteParquetOpts {
                 compression: Some("gzip".to_string()),
                 compression_level: Some(99),
+                ..Default::default()
             })
             .is_err()
         );
