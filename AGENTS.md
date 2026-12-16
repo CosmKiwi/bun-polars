@@ -50,6 +50,13 @@ bun test packages/bun-polars/test
 bun run docs:ts
 bun run docs:llms
 bun run benchmarks:verify-report
+
+# Post-release verification (defaults to `latest`, or pass `<version>`)
+bun run verify:release <version>
+
+# Stage published native + WASM artifacts into target/release & benchmarks/ before benchmarking
+bun run verify:release <version> --stage-bench
+bun run test:ts && bun run benchmarks && bun run benchmarks:verify-report
 ```
 
 ## Documentation Entry Points
