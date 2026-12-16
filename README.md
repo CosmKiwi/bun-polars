@@ -32,6 +32,19 @@ Run analytical SQL, process large geospatial datasets, apportion linear features
 
 ## Quickstart (Bun)
 
+### Installation
+
+Prebuilt native binaries are automatically installed for `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`, and `win32-x64` (no Rust toolchain required; requires **Bun >= 1.2**):
+
+```bash
+bun add @cosmkiwi/bun-polars
+
+# Optional: single-threaded WebAssembly spatial & CSR graph core for Cloudflare Workers / browsers
+bun add @cosmkiwi/edge-spatial-wasm
+```
+
+### Usage
+
 ```ts
 import { DataFrame, LazyFrame } from "@cosmkiwi/bun-polars";
 
