@@ -27,6 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.filter.outputs.code }}
+      native: ${{ steps.filter.outputs.native }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -36,6 +37,7 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "native=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           CHANGED=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
@@ -44,8 +46,14 @@ jobs:
           if echo "$CHANGED" | grep -qvE '(\.md$|^LICENSE$|^assets/)'; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
-            echo "Docs/assets-only PR — skipping heavy Rust/Bun builds."
+            echo "Docs/assets-only PR — skipping Rust/Bun builds."
             echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+          if echo "$CHANGED" | grep -qE '^(crates/|packages/bun-polars/|Cargo\.(toml|lock)$|\.github/workflows/ci\.yml$)'; then
+            echo "native=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No native/FFI changes — skipping Rust builds and cross-platform runners."
+            echo "native=false" >> "$GITHUB_OUTPUT"
           fi
 
   linux-ci:
@@ -61,39 +69,39 @@ jobs:
         if: needs.changes.outputs.code == 'true'
 
       - uses: dtolnay/rust-toolchain@stable
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.native == 'true'
         with:
           components: rustfmt, clippy
           targets: wasm32-unknown-unknown
 
       - uses: Swatinem/rust-cache@v2
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.native == 'true'
 
       - uses: oven-sh/setup-bun@v2
         if: needs.changes.outputs.code == 'true'
 
       - name: Check formatting
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.native == 'true'
         run: cargo fmt --all -- --check
 
       - name: Run Clippy
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.native == 'true'
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Test workspace (default + parallel)
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.native == 'true'
         run: cargo test --workspace
 
       - name: Test cosmkiwi-spatial-core without parallel feature
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.native == 'true'
         run: cargo test -p cosmkiwi-spatial-core --no-default-features
 
       - name: Check edge-spatial-wasm for wasm32-unknown-unknown
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.native == 'true'
         run: cargo check -p edge-spatial-wasm --target wasm32-unknown-unknown
 
       - name: Build bun-polars-ffi
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.native == 'true'
         run: cargo build -p bun-polars-ffi
 
       - name: Install JS devDependencies and typecheck
@@ -103,42 +111,36 @@ jobs:
           bun run typecheck
           bun run build:ts
 
-      - name: Run Bun FFI & tooling tests
+      - name: Run Bun FFI tests
+        if: needs.changes.outputs.native == 'true'
+        run: bun test packages/bun-polars/test
+
+      - name: Run tooling tests and verify benchmark report
         if: needs.changes.outputs.code == 'true'
         run: |
-          bun test packages/bun-polars/test scripts/
+          bun test scripts/
           bun run benchmarks:verify-report
 
   cross-platform-ffi:
     name: Bun FFI tests (${{ matrix.os }})
     needs: changes
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    if: needs.changes.outputs.native == 'true' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - name: Skip notice (docs-only PR)
-        if: needs.changes.outputs.code != 'true'
-        run: echo "Docs/assets-only PR — required check passed."
-
       - uses: actions/checkout@v5
-        if: needs.changes.outputs.code == 'true'
 
       - uses: dtolnay/rust-toolchain@stable
-        if: needs.changes.outputs.code == 'true'
 
       - uses: Swatinem/rust-cache@v2
-        if: needs.changes.outputs.code == 'true'
 
       - uses: oven-sh/setup-bun@v2
-        if: needs.changes.outputs.code == 'true'
 
       - name: Build bun-polars-ffi
-        if: needs.changes.outputs.code == 'true'
         run: cargo build -p bun-polars-ffi
 
       - name: Run Bun FFI contract & integration tests
-        if: needs.changes.outputs.code == 'true'
         run: bun test packages/bun-polars/test
