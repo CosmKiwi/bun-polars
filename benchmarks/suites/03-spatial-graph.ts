@@ -127,7 +127,7 @@ export function runSpatialGraphSuite(): BenchResult[] {
 
   // S3: NetworkGraph (100k edges): build + valve-aware trace + flow accumulation + CSR roundtrip
   results.push(
-    timeBench("spatial", "S3: Network Trace + Flow + CSR (100k)", "bun-polars (Rust petgraph)", () => {
+    timeBench("spatial", "S3: Network Trace + Flow + CSR (100k)", "bun-polars (Rust CSR)", () => {
       using edges = DataFrame.readParquet(edgesPath);
       using net = NetworkGraph.fromEdges(edges, {
         fromCol: "from_node",

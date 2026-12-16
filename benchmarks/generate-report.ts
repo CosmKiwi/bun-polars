@@ -172,7 +172,7 @@ export function renderPivotedSummary(data: BenchmarkReportJson): string[] {
     ],
     [
       "**S3: Network Trace + Flow + CSR (100k)**",
-      fmtCell(findResult(results, "S3:", "bun-polars"), undefined, true, "`petgraph`"),
+      fmtCell(findResult(results, "S3:", "bun-polars"), undefined, true, "`CSR`"),
       fmtCell(findResult(results, "S3:", "JS baseline"), undefined, false, "JS BFS only"),
       "—",
       "—",
@@ -198,7 +198,7 @@ export function renderPivotedSummary(data: BenchmarkReportJson): string[] {
 
   if (w1 || w2 || w3) {
     lines.push(
-      "**Independent `@cosmkiwi/edge-spatial-wasm` (`wasm32` single-threaded, ~657 KB raw / ~369 KB packaged):**",
+      "**Independent `@cosmkiwi/edge-spatial-wasm` (`wasm32` single-threaded, ~441 KB raw / ~363 KB packaged):**",
       "",
       "| WASM Benchmark | Median (ms) | p95 (ms) | Cold (ms) |",
       "| :--- | ---: | ---: | ---: |",
@@ -311,12 +311,12 @@ export function renderBenchmarksMarkdown(data: BenchmarkReportJson): string {
     ...renderTimingTable(bDispatchRows),
     "## 4. Native Geospatial & Network (`S1`–`S3`)",
     "",
-    "_Note on `S3` scope:_ `JS baseline (BFS)` runs unweighted BFS reachability only, whereas `bun-polars (Rust petgraph)` performs graph construction, Dijkstra trace, reverse-topological flow accumulation, and `.graph.bin` (1.7 MB CSR) binary serialization.",
+    "_Note on `S3` scope:_ `JS baseline (BFS)` runs unweighted BFS reachability only, whereas `bun-polars (Rust CSR)` performs graph construction, Dijkstra trace, reverse-topological flow accumulation, and `.graph.bin` (1.7 MB CSR) binary serialization.",
     "",
     ...renderTimingTable(sRows),
     "## 5. Independent `@cosmkiwi/edge-spatial-wasm` (`W1`–`W3`, `wasm32` Single-Threaded)",
     "",
-    "Executed directly against the single-threaded `wasm32` package (~657 KB raw `.wasm` / ~369 KB packaged npm artifact, zero `SharedArrayBuffer` / COOP-COEP requirement).",
+    "Executed directly against the single-threaded `wasm32` package (~441 KB raw `.wasm` / ~363 KB packaged npm artifact, zero `SharedArrayBuffer` / COOP-COEP requirement).",
     "",
     ...renderTimingTable(wRows),
     "## 6. Isolated Per-Process Peak Memory Profile",

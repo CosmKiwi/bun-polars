@@ -1,6 +1,6 @@
 # Roadmap
 
-This document tracks shipped milestones (`0.1.x` → `0.2.1`) and planned work for `@cosmkiwi/bun-polars` and `@cosmkiwi/edge-spatial-wasm`. With `0.2.0` / `0.2.1` production hardening and core DX complete, the next milestone (`0.2.x`) focuses on **spatial completeness, columnar ingestion parity, and SQL ergonomics**.
+This document tracks shipped milestones (`0.1.x` → `0.2.2`) and planned work for `@cosmkiwi/bun-polars` and `@cosmkiwi/edge-spatial-wasm`. With `0.2.0`–`0.2.2` production hardening, upstream audits, and core DX complete, the next milestone (`0.2.x`) focuses on **exploratory/AI-native DX, spatial completeness, columnar ingestion parity, and data profiling/contracts**.
 
 ---
 
@@ -42,10 +42,27 @@ Hardened the FFI, SQL, and spatial foundations under concurrent and hostile work
   - Upgraded `benchmarks/` to report 10-repetition medians (`BENCH_RUNS`), mean, min, p95, max, cold-start latency, and isolated per-process Peak RSS (`benchmarks/memory-profile.ts`) across all 4 native engines (`bun-polars`, `nodejs-polars`, `python-polars`, `duckdb`).
   - Added `benchmarks/generate-report.ts` to deterministically generate `BENCHMARKS.md` and sync the `README.md` table from `benchmarks/results/latest.json` (`bun run benchmarks:verify-report`).
   - Added independent `@cosmkiwi/edge-spatial-wasm` (`04-edge-wasm.ts`) benchmarks measuring single-threaded `wasm32` CSR `.graph.bin` deserialization (`1.1 ms` for 100k edges / 1.7 MB), network tracing (`21.9 ms`), and point-in-polygon (`10.4 ms` for 50k × 100 zones).
-- **Columnar DX, Packaging & Docs (`0.2.0` / `0.2.1`):**
+- **Columnar DX & Packaging (`0.2.0` / `0.2.1`):**
   - Added `df.toColumnar()`, `StringView` / `BinaryView` (with `equals(a, b)` and `byteAt(i)` for zero-string-decoding sorted-run packing), zero-scan `LazyFrame.columns` / `schema` / `schemaFields`, and `CsvOptions.allStrings` (`inferSchemaLength: 0` alias) for dirty raw CSV staging.
-  - Added `NodeNext` ESM `dist/*.js` + `dist/*.d.ts` build (`bun run build:ts`) and tag-as-source-of-truth stamping in `.github/workflows/release.yml`.
-  - Added task-oriented Markdown guides (`docs/*.md`, including **Inspecting Results** in `docs/tabular-and-sql.md`), AX-focused `llms.txt` (published to GitHub Pages and bundled inside the npm tarball) + `llms-full.txt` (`bun run docs:llms`), and repo-root `AGENTS.md`.
+  - Added `NodeNext` ESM `dist/*.js` + `dist/*.d.ts` build (`bun run build:ts`).
+
+---
+
+## `0.2.2` — Audit, Performance & Edge Optimization (Shipped)
+
+Resolved all 28 findings from the internal and upstream dependency audits (`polars`, `geo`, `rstar`, `petgraph`, `bun:ffi`, `hyparquet`) in `ISSUES.md`, cutting binary sizes and FFI overhead across native and `wasm32`:
+
+- **FFI & Memory Efficiency:**
+  - Eliminated redundant JS `ArrayBuffer.slice()` double-copies (`toOwnedArrayBuffer()`), switched string/JSON FFI returns to direct `new CString(ptr, 0, len)` decoding with full 64-bit `bigint` pointers and reusable scratch slots, bulk-copied Arrow chunks without `.rechunk()`, made `export_binary_buffers()` single-pass, and lazily cached `DataFrame` height/schema metadata (`B1` 1.5M-row extraction: **32.4 ms**, **171 MB** isolated Peak RSS — 4.1× lower than `nodejs-polars.toRecords()`).
+- **Leaner Spatial & Native CSR Graph Core:**
+  - Upgraded `geo 0.29 → 0.34` (`default-features = false`, `earcut`, `i_overlay 9.3`) and `rstar 0.12 → 0.14` (zero-allocation `locate_in_envelope_intersecting_int`), and dropped `petgraph` (+ `indexmap`/`fixedbitset`) and standalone `earcutr` in favour of native flat-array Dijkstra & path-compressed Union-Find over `OnceLock<CachedCsrAdjacency>`.
+  - Added zero-JSON `traceReachableEdgeIds()` and `connectedComponentIds()` (`Uint32Array`) to `@cosmkiwi/edge-spatial-wasm`, trimmed unused Polars dtypes (`dtype-full` → explicit dtypes) and `"cloud"` (-2.4–3.8 MB unpacked per platform), and added `wasm-opt -Oz` (**~441 KB** raw `.wasm` / **~363 KB** packaged, down 31% raw).
+- **Correctness, SQL Hardening & Parquet Producer Controls:**
+  - Fixed `collect({ engine: "in-memory" })` to invoke Polars' true `Engine::InMemory` path; hardened `policy: "restricted"` with native `SQLContext.with_file_reads(false).with_file_writes(false)` + quoted-path rejection; enabled `PIVOT`, `SEMI`/`ANTI` joins, and `RANK()`/`ROW_NUMBER()`.
+  - Wired `compressionLevel` and added `rowGroupSize?: number` / `dataPageSize?: number` to `WriteParquetOptions` (`writeParquet()` and `sinkParquet()`).
+  - Preserved original `edge_idx` order across `.graph.bin` round-trips (`CSR_FLAG_EDGE_IDS`), kept 1:1 DataFrame row alignment in `NetworkGraph.fromWkb()`, fixed closed-edge `connectedComponents()` and parallel-edge `shortestPath()`, and added native `Date`/`Datetime` support to `toColumnar()` and `withUnixDate()`.
+- **Docs, AX & Release Tooling:**
+  - Added task-oriented Markdown guides (`docs/*.md`, including **Inspecting Results** in `docs/tabular-and-sql.md` and the end-to-end `bun-polars` → R2 → `hyparquet` → `@cosmkiwi/edge-spatial-wasm` Cloudflare Worker recipe in `docs/edge-wasm.md`), AX-focused `llms.txt` (GitHub Pages + bundled in the npm package) + `llms-full.txt` (`bun run docs:llms`), repo-root `AGENTS.md`, tag-as-source-of-truth stamping in `.github/workflows/release.yml`, and `bun run verify:release` (`scripts/verify-release.ts`).
 
 ---
 
@@ -73,14 +90,15 @@ Hardened the FFI, SQL, and spatial foundations under concurrent and hostile work
   - Add packed binary & UTF-8 column ingestion (`{ offsets: Uint32Array, data: Uint8Array, validity?: Uint8Array, isUtf8?: boolean }`) to `DataFrame.fromColumns()` for zero-row-object WKB and large-text ingestion.
   - Add file-backed `LazyFrame.scanNdjson(path)` (`LazyJsonLineReader`, zero new features).
   - Add typed column-extractor shortcuts (e.g. `df.getStringView(name)`, `df.getBinaryView(name)`, and typed numeric accessors) to reduce manual casts when extracting columnar buffers.
-- **Polars 2.2 SQL Enhancements (`COPY TO`, `PIVOT`, Views/Macros):**
+- **Polars 2.2 SQL Enhancements (`COPY TO`, `PIVOT`, Native `QueryParams`, Views/Macros):**
+  - Adopt Polars 2.2's native `SQLContext::execute_with_params()` (`QueryParams::Positional` / `QueryParams::Named`) for zero-reparse bind parameters and `?` placeholder support.
   - Contract tests for `COPY (...) TO`, `PIVOT`, and SQL views/macros.
 - **Data Profiling & SQL-Backed Contracts (DX + AX):**
   - `df.profile(opts?)` — single-pass Rust Polars aggregation returning a compact JSON `DataFrameProfile` (`nullCount`, `nullPct`, `uniqueCount`, `uniquenessRatio`, `min`, `max`, `topK`, and frequency-based Shannon entropy `entropyBits` / `entropyNorm` via `unique_counts().entropy(2.0, true)`, skipping `Binary` WKB columns by default and supporting deterministic `sampleRows` on >10M-row tables, plus advisory `suggestedRole` / `edgeHints`).
   - `df.validate(contract)` — pure-TypeScript validator over a JSON-serializable `DataContract` (structural column rules + restricted SQL boolean predicates such as `"valid_to >= valid_from"`) compiled into a single batched `policy: "restricted"` SQL pass + `df.profile()`, returning a `ValidationReport` with failure counts and sample offending rows.
   - `diffProfile(baseline, current, tolerances)` — pure-TypeScript drift comparison over two `DataFrameProfile` JSON snapshots (defaulting to `"warn"` severity) to catch sentinel flooding, join fan-outs, and schema/cardinality drift.
-- **Additional Streaming Sinks & Parquet Writer Options:**
-  - *(Implemented on `dev` for `0.2.2`)* `rowGroupSize?: number` and `dataPageSize?: number` on `WriteParquetOptions` (`writeParquet()` and `sinkParquet()`) plus the end-to-end `bun-polars` → R2 → `hyparquet` → `@cosmkiwi/edge-spatial-wasm` recipe in `docs/edge-wasm.md`.
+- **Additional Streaming Batches & Sinks:**
+  - Expose true out-of-core streaming batches via `LazyFrame.iterBatches()` (`LazyFrame::collect_batches`) so TS binary packers can stream multi-GB queries without materializing the full `DataFrame`.
   - Add `LazyFrame.sinkCsv()` and `LazyFrame.sinkNdjson()` alongside `sinkParquet()` for out-of-core high-cardinality exports.
 
 ---
@@ -106,5 +124,5 @@ Hardened the FFI, SQL, and spatial foundations under concurrent and hostile work
 
 ## Explicit Non-Goals
 
-- **No C++ `PROJ` / `GDAL` on-the-fly CRS reprojection:** Keeping `cosmkiwi-spatial-core` 100% pure Rust with `crsMode: "geographic" | "projected"` avoids heavy C/C++ cross-compilation dependencies and keeps `@cosmkiwi/edge-spatial-wasm` compact (369 KB packaged). Reproject upstream when mixing coordinate systems.
+- **No C++ `PROJ` / `GDAL` on-the-fly CRS reprojection:** Keeping `cosmkiwi-spatial-core` 100% pure Rust with `crsMode: "geographic" | "projected"` avoids heavy C/C++ cross-compilation dependencies and keeps `@cosmkiwi/edge-spatial-wasm` compact (~441 KB raw `.wasm` / ~363 KB packaged). Reproject upstream when mixing coordinate systems.
 - **No full Python Polars expression-builder AST parity:** SQL (`SQLContext`) + targeted native Rust scalar/spatial primitives remain the primary API surface rather than mirroring hundreds of expression-builder methods.
