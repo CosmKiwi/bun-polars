@@ -75,6 +75,10 @@ Hardened the FFI, SQL, and spatial foundations under concurrent and hostile work
   - Add typed column-extractor shortcuts (e.g. `df.getStringView(name)`, `df.getBinaryView(name)`, and typed numeric accessors) to reduce manual casts when extracting columnar buffers.
 - **Polars 2.2 SQL Enhancements (`COPY TO`, `PIVOT`, Views/Macros):**
   - Contract tests for `COPY (...) TO`, `PIVOT`, and SQL views/macros.
+- **Data Profiling & SQL-Backed Contracts (DX + AX):**
+  - `df.profile(opts?)` — single-pass Rust Polars aggregation returning a compact JSON `DataFrameProfile` (`nullCount`, `nullPct`, `uniqueCount`, `uniquenessRatio`, `min`, `max`, `topK`, and frequency-based Shannon entropy `entropyBits` / `entropyNorm` via `unique_counts().entropy(2.0, true)`, skipping `Binary` WKB columns by default and supporting deterministic `sampleRows` on >10M-row tables, plus advisory `suggestedRole` / `edgeHints`).
+  - `df.validate(contract)` — pure-TypeScript validator over a JSON-serializable `DataContract` (structural column rules + restricted SQL boolean predicates such as `"valid_to >= valid_from"`) compiled into a single batched `policy: "restricted"` SQL pass + `df.profile()`, returning a `ValidationReport` with failure counts and sample offending rows.
+  - `diffProfile(baseline, current, tolerances)` — pure-TypeScript drift comparison over two `DataFrameProfile` JSON snapshots (defaulting to `"warn"` severity) to catch sentinel flooding, join fan-outs, and schema/cardinality drift.
 - **Additional Streaming Sinks & Parquet Writer Options:**
   - Expose `rowGroupSize?: number` on `WriteParquetOptions` (`writeParquet()` and `sinkParquet()`) for tuning row-group granularity and remote HTTP 206 Range / S3 / R2 pruning.
   - Add `LazyFrame.sinkCsv()` and `LazyFrame.sinkNdjson()` alongside `sinkParquet()` for out-of-core high-cardinality exports.
