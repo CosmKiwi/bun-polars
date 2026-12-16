@@ -266,7 +266,7 @@
     {
       "suite": "spatial",
       "benchmark": "S3: Network Trace + Flow + CSR (100k)",
-      "engine": "bun-polars (Rust petgraph)",
+      "engine": "bun-polars (Rust CSR)",
       "medianMs": 22.36,
       "meanMs": 23.21,
       "minMs": 21.33,

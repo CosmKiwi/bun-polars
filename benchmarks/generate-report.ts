@@ -172,7 +172,7 @@ export function renderPivotedSummary(data: BenchmarkReportJson): string[] {
     ],
     [
       "**S3: Network Trace + Flow + CSR (100k)**",
-      fmtCell(findResult(results, "S3:", "bun-polars"), undefined, true, "`petgraph`"),
+      fmtCell(findResult(results, "S3:", "bun-polars"), undefined, true, "`CSR`"),
       fmtCell(findResult(results, "S3:", "JS baseline"), undefined, false, "JS BFS only"),
       "—",
       "—",
@@ -311,7 +311,7 @@ export function renderBenchmarksMarkdown(data: BenchmarkReportJson): string {
     ...renderTimingTable(bDispatchRows),
     "## 4. Native Geospatial & Network (`S1`–`S3`)",
     "",
-    "_Note on `S3` scope:_ `JS baseline (BFS)` runs unweighted BFS reachability only, whereas `bun-polars (Rust petgraph)` performs graph construction, Dijkstra trace, reverse-topological flow accumulation, and `.graph.bin` (1.7 MB CSR) binary serialization.",
+    "_Note on `S3` scope:_ `JS baseline (BFS)` runs unweighted BFS reachability only, whereas `bun-polars (Rust CSR)` performs graph construction, Dijkstra trace, reverse-topological flow accumulation, and `.graph.bin` (1.7 MB CSR) binary serialization.",
     "",
     ...renderTimingTable(sRows),
     "## 5. Independent `@cosmkiwi/edge-spatial-wasm` (`W1`–`W3`, `wasm32` Single-Threaded)",

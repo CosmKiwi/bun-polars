@@ -31,7 +31,7 @@ Measured on `linux-x64` (AMD Ryzen 7 5825U with Radeon Graphics, 16 threads, Bun
 | **B2: Extract 250k `f64` + WKB Binary** | **12.0 ms** | Unsupported | — | — |
 | **S1: Point-in-Polygon (250k × 100)** | **14.1 ms** (`rstar`) · 87 MB isolated peak RSS | 47.1 ms (JS ray-cast) | — | 197.6 ms (`spatial`) |
 | **S2: Line-to-Polygon Clip (50k × 100)** | **36.4 ms** (`geo`) | — | — | — |
-| **S3: Network Trace + Flow + CSR (100k)** | **22.4 ms** (`petgraph`) | 7.9 ms (JS BFS only) | — | — |
+| **S3: Network Trace + Flow + CSR (100k)** | **22.4 ms** (`CSR`) | 7.9 ms (JS BFS only) | — | — |
 
 _Note: Memory figures above are isolated per-process peak RSS (whole MB). `—` indicates no comparable benchmark was run for that engine. On `S3`, `JS BFS only` performs unweighted reachability whereas `bun-polars` builds the graph, traces via Dijkstra, accumulates flow, and serializes a 1.7 MB `.graph.bin` CSR buffer._
 
@@ -88,7 +88,7 @@ Measures 1,000 tiny 75-row query dispatches (not representative of large analyti
 
 ## 4. Native Geospatial & Network (`S1`–`S3`)
 
-_Note on `S3` scope:_ `JS baseline (BFS)` runs unweighted BFS reachability only, whereas `bun-polars (Rust petgraph)` performs graph construction, Dijkstra trace, reverse-topological flow accumulation, and `.graph.bin` (1.7 MB CSR) binary serialization.
+_Note on `S3` scope:_ `JS baseline (BFS)` runs unweighted BFS reachability only, whereas `bun-polars (Rust CSR)` performs graph construction, Dijkstra trace, reverse-topological flow accumulation, and `.graph.bin` (1.7 MB CSR) binary serialization.
 
 | Benchmark | Engine | Median (ms) | Mean (ms) | Min (ms) | p95 (ms) | Max (ms) | Cold (ms) | Rows | Parity |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
@@ -97,7 +97,7 @@ _Note on `S3` scope:_ `JS baseline (BFS)` runs unweighted BFS reachability only,
 | S1: Point-in-Polygon (250k x 100) | duckdb-spatial | **197.6** | 198.1 | 197.6 | 198.5 | 198.5 | 197.5 | 250,000 | PASS |
 | S2: Line-to-Polygon Clip (50k x 100) | bun-polars (Rust geo) | **36.4** | 37.1 | 35.4 | 41.7 | 41.7 | 70.0 | 70,704 | PASS |
 | S3: Network Trace + Flow + CSR (100k) | JS baseline (BFS) | **7.9** | 8.6 | 5.0 | 12.0 | 12.0 | 15.0 | 97,861 | PASS |
-| S3: Network Trace + Flow + CSR (100k) | bun-polars (Rust petgraph) | **22.4** | 23.2 | 21.3 | 27.0 | 27.0 | 60.4 | 97,861 | PASS |
+| S3: Network Trace + Flow + CSR (100k) | bun-polars (Rust CSR) | **22.4** | 23.2 | 21.3 | 27.0 | 27.0 | 60.4 | 97,861 | PASS |
 
 ## 5. Independent `@cosmkiwi/edge-spatial-wasm` (`W1`–`W3`, `wasm32` Single-Threaded)
 

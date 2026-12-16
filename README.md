@@ -103,7 +103,7 @@ Measured on `linux-x64` (AMD Ryzen 7 5825U with Radeon Graphics, 16 threads, Bun
 | **B2: Extract 250k `f64` + WKB Binary** | **12.0 ms** | Unsupported | — | — |
 | **S1: Point-in-Polygon (250k × 100)** | **14.1 ms** (`rstar`) · 87 MB isolated peak RSS | 47.1 ms (JS ray-cast) | — | 197.6 ms (`spatial`) |
 | **S2: Line-to-Polygon Clip (50k × 100)** | **36.4 ms** (`geo`) | — | — | — |
-| **S3: Network Trace + Flow + CSR (100k)** | **22.4 ms** (`petgraph`) | 7.9 ms (JS BFS only) | — | — |
+| **S3: Network Trace + Flow + CSR (100k)** | **22.4 ms** (`CSR`) | 7.9 ms (JS BFS only) | — | — |
 
 _Note: Memory figures above are isolated per-process peak RSS (whole MB). `—` indicates no comparable benchmark was run for that engine. On `S3`, `JS BFS only` performs unweighted reachability whereas `bun-polars` builds the graph, traces via Dijkstra, accumulates flow, and serializes a 1.7 MB `.graph.bin` CSR buffer._
 
