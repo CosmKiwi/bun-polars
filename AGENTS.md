@@ -21,7 +21,7 @@ Guidance for AI coding agents and contributors working in this repository.
 
 ## Core Architectural Invariants (Do Not Break)
 
-1. **Polars isolation:** All direct `polars` crate imports belong strictly in `crates/bun-polars-ffi/src/polars_compat.rs`. Never add `polars` to `cosmkiwi-spatial-core` or `edge-spatial-wasm`.
+1. **Polars isolation:** Keep `polars` strictly confined to the `crates/bun-polars-ffi` crate (never add `polars` to `cosmkiwi-spatial-core` or `edge-spatial-wasm`), with Polars I/O, SQL, and streaming version adapters centralized in `crates/bun-polars-ffi/src/polars_compat.rs`.
 2. **Spatial-core portability:** `cosmkiwi-spatial-core` must always pass both `cargo test -p cosmkiwi-spatial-core --no-default-features` and `cargo check -p edge-spatial-wasm --target wasm32-unknown-unknown`.
 3. **FFI memory contract (Copy-and-Free):** Rust allocates owned buffers (`Vec::into_boxed_slice()`), Bun copies into JS-owned `TypedArray`s and immediately frees via `bp_free_bytes`. Never return borrowed Rust pointers into JS heap objects.
 4. **Lock-free registry execution:** Acquire the global `SlotMap` lock in `registry.rs` only for `get` + `Arc::clone` and drop it before executing queries, spatial indexing, or graph traversal.

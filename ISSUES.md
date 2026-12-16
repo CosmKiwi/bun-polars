@@ -78,14 +78,14 @@ Verified bugs, performance/memory inefficiencies, and documentation/packaging al
 
 ## P2 — Documentation & Packaging Alignment
 
-- [ ] **16. `packages/bun-polars/package.json` points at `./src/index.ts` locally**
-  - **Location:** `packages/bun-polars/package.json` vs `scripts/pack-platform-pkg.ts` (`sync-main`)
-  - **Impact:** `main`, `types`, `exports`, and `files` point at `./src/index.ts` in Git and are only rewritten to `./dist/index.js` + `./dist/index.d.ts` during CI publish, which can trip up local `file:` / workspace `tsc` consumers.
+- [x] **16. `packages/bun-polars/package.json` points at `./src/index.ts` locally**
+  - **Location:** `packages/bun-polars/package.json`
+  - **Resolution:** Updated `main` / `types` / `files` to `./dist/index.js` + `./dist/index.d.ts` and added conditional `"exports": { ".": { "bun": "./src/index.ts", "types": "./dist/index.d.ts", "import": "./dist/index.js" } }` so local Bun dev resolves `./src/index.ts` directly while local `tsc` / `NodeNext` `file:` consumers resolve `./dist/`.
 
-- [ ] **17. `AGENTS.md` Polars isolation wording**
+- [x] **17. `AGENTS.md` Polars isolation wording**
   - **Location:** `AGENTS.md` (Core Architectural Invariant #1)
-  - **Impact:** States all direct `polars` imports belong strictly in `polars_compat.rs`, whereas `export.rs`, `scalars.rs`, `spatial_bridge.rs`, `registry.rs`, and `lib.rs` inside `bun-polars-ffi` import `polars::prelude::*` directly (matching the crate-level isolation boundary in `ARCHITECTURE.md`).
+  - **Resolution:** Updated wording to accurately reflect crate-level Polars isolation in `bun-polars-ffi` with version adapters centralized in `polars_compat.rs`.
 
-- [ ] **18. Stale JSDoc security notes**
+- [x] **18. Stale JSDoc security notes**
   - **Location:** `packages/bun-polars/src/data-frame.ts`, `packages/bun-polars/src/lazy-frame.ts`
-  - **Impact:** JSDoc comments on `sql()` still warn against untrusted SQL without mentioning `{ policy: "restricted", params }`.
+  - **Resolution:** Updated `sql()` JSDoc comments to document `{ policy: "restricted", params }` alongside OS/container isolation.

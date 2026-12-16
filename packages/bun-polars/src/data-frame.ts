@@ -343,9 +343,11 @@ export class DataFrame extends NativeHandle {
    * Executes a standalone Polars SQL query (e.g. `SELECT * FROM read_parquet('...')`
    * or against named tables) and returns the materialized `DataFrame`.
    *
-   * Security: Polars `SQLContext` resolves file-reading table functions (`read_parquet`,
-   * `read_csv`, `read_ndjson`, `read_ipc`) against local paths and URLs. Do not pass
-   * untrusted user or LLM-generated SQL without sandboxing or blocking file table functions.
+   * Security: By default (`policy: "trusted"`), Polars `SQLContext` resolves file-reading
+   * table functions (`read_parquet`, `read_csv`, `read_ndjson`, `read_ipc`) against local paths
+   * and URLs. For user- or LLM-generated SQL, pass `{ policy: "restricted", params }` to enforce
+   * the fail-closed `sqlparser` AST policy and safe `$1` / `$name` bind parameters, and pair
+   * with OS/container isolation for untrusted workloads.
    */
   static sql(
     query: string,
@@ -487,9 +489,11 @@ export class DataFrame extends NativeHandle {
    * Note: Under Polars 2.0's default streaming engine, `JOIN` and `GROUP BY` do not
    * guarantee input row order — add an explicit `ORDER BY` when deterministic ordering is required.
    *
-   * Security: Polars `SQLContext` resolves file-reading table functions (`read_parquet`,
-   * `read_csv`, `read_ndjson`, `read_ipc`) against local paths and URLs. Do not pass
-   * untrusted user or LLM-generated SQL without sandboxing or blocking file table functions.
+   * Security: By default (`policy: "trusted"`), Polars `SQLContext` resolves file-reading
+   * table functions (`read_parquet`, `read_csv`, `read_ndjson`, `read_ipc`) against local paths
+   * and URLs. For user- or LLM-generated SQL, pass `{ policy: "restricted", params }` to enforce
+   * the fail-closed `sqlparser` AST policy and safe `$1` / `$name` bind parameters, and pair
+   * with OS/container isolation for untrusted workloads.
    */
   sql(
     query: string,
