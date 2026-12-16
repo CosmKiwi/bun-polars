@@ -116,3 +116,14 @@ Verified bugs, performance/memory inefficiencies, and documentation/packaging al
 
 - [ ] **23. Future `0.2.x` Polars 2.2 API wins (`collect_batches`, `execute_with_params`, `fmt`)**
   - **Details:** Expose true out-of-core `LazyFrame.iterBatches()` via `LazyFrame::collect_batches(...)`, evaluate `SQLContext::execute_with_params` (typed `QueryParams` + `?` placeholders), and consider Polars' native `"fmt"` feature for `df.show()`.
+
+---
+
+## P1 (New) — Upstream `geo` / `rstar` / `earcut` Audit Findings
+
+- [x] **24. Disable `geo` default features & upgrade `geo` `0.29 → 0.34` + `rstar` `0.12 → 0.14` (drop `earcutr`)**
+  - **Location:** `Cargo.toml`, `crates/cosmkiwi-spatial-core/Cargo.toml`, `length.rs`, `network.rs`, `spatial_index.rs`, `triangulate.rs`
+  - **Resolution:** Upgraded to `geo = { version = "0.34", default-features = false, features = ["earcut"] }` (`0.34.0` / `i_overlay 9.3.0` / `earcut 0.4.12`) + `rstar = "0.14"` (`0.14.0`), wired `parallel = ["dep:rayon", "geo/multithreading"]`, dropped standalone `earcutr`, migrated `triangulate.rs` to `poly.earcut_triangulation()`, and verified across native, `--no-default-features`, `wasm32`, and Bun test suites.
+
+- [ ] **25. Future `0.2.x` `geo 0.34` primitives (`IntervalTreeMultiPolygon`, `BallTree`, `distance_within`, `Buffer`, `MakeValid`, `Substring`)**
+  - **Details:** Evaluate `IntervalTreeMultiPolygon` ($O(\log V)$ PiP for high-vertex coastal polygons), `BallTree` vs `rstar` for `PointIndex`, `Distance::distance_within` for `SpatialIndex.nearest`, and pure-Rust `Buffer` / `MakeValid` / `Substring` with zero GEOS/C++ deps.

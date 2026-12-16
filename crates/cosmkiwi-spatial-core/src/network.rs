@@ -208,13 +208,13 @@ impl NetworkGraph {
                 [c.x + search_radius, c.y + search_radius],
             );
             let mut best: Option<(u32, f64)> = None;
-            for cand in tree.locate_in_envelope_intersecting(&env) {
+            for cand in tree.locate_in_envelope_intersecting(env) {
                 let d = match crs {
                     CrsMode::Projected => {
-                        Euclidean::distance(Point::from(c), Point::from(cand.coord))
+                        Euclidean.distance(Point::from(c), Point::from(cand.coord))
                     }
                     CrsMode::Geographic => {
-                        Haversine::distance(Point::from(c), Point::from(cand.coord))
+                        Haversine.distance(Point::from(c), Point::from(cand.coord))
                     }
                 };
                 if d <= tol_m && best.is_none_or(|(_, bd)| d < bd) {

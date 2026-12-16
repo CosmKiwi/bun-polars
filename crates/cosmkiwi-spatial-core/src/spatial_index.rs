@@ -171,7 +171,7 @@ impl SpatialIndex {
     pub(crate) fn candidates_in_envelope(&self, envelope: AABB<[f64; 2]>) -> Vec<usize> {
         let mut out: Vec<usize> = self
             .tree
-            .locate_in_envelope_intersecting(&envelope)
+            .locate_in_envelope_intersecting(envelope)
             .map(|leaf| leaf.idx)
             .collect();
         out.sort_unstable();
@@ -182,7 +182,7 @@ impl SpatialIndex {
     /// Finds the first polygon containing `point`.
     pub fn lookup_point(&self, point: Point<f64>) -> Option<&str> {
         let env = AABB::from_point([point.x(), point.y()]);
-        for leaf in self.tree.locate_in_envelope_intersecting(&env) {
+        for leaf in self.tree.locate_in_envelope_intersecting(env) {
             let entry = &self.polygons[leaf.idx];
             if entry.poly.0[leaf.part_idx].contains(&point) {
                 return Some(entry.id.as_str());

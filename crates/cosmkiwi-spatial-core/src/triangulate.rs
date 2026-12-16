@@ -1,6 +1,6 @@
-//! Parallel `earcutr` polygon triangulation returning flat render-ready buffers.
+//! Parallel `geo::TriangulateEarcut` (`earcut`) polygon triangulation returning flat render-ready buffers.
 
-use geo::{Geometry, LineString, Polygon};
+use geo::{Geometry, Polygon, TriangulateEarcut};
 
 use crate::par;
 use crate::wkb_io::parse_wkb;
@@ -16,45 +16,17 @@ pub struct TriangulationResult {
     pub feature_offsets: Vec<u32>,
 }
 
-fn push_ring_coords(coords: &mut Vec<f64>, ring: &LineString<f64>) {
-    let pts = &ring.0;
-    if pts.is_empty() {
-        return;
-    }
-    // Earcut expects unclosed rings (drop duplicate closing vertex if present).
-    let end = if pts.len() > 1 && pts.first() == pts.last() {
-        pts.len() - 1
-    } else {
-        pts.len()
-    };
-    for c in &pts[..end] {
-        coords.push(c.x);
-        coords.push(c.y);
-    }
-}
-
-fn triangulate_single_polygon(poly: &Polygon<f64>) -> Result<(Vec<f64>, Vec<u32>), String> {
+fn triangulate_single_polygon(poly: &Polygon<f64>) -> (Vec<f64>, Vec<u32>) {
     if poly.exterior().0.len() < 3 {
-        return Ok((Vec::new(), Vec::new()));
+        return (Vec::new(), Vec::new());
     }
-    let mut coords = Vec::new();
-    let mut hole_indices = Vec::new();
-
-    push_ring_coords(&mut coords, poly.exterior());
-    for hole in poly.interiors() {
-        if hole.0.len() >= 3 {
-            hole_indices.push(coords.len() / 2);
-            push_ring_coords(&mut coords, hole);
-        }
-    }
-
-    let raw_indices = earcutr::earcut(&coords, &hole_indices, 2)
-        .map_err(|e| format!("earcutr triangulation failed: {e:?}"))?;
-    let indices: Vec<u32> = raw_indices.into_iter().map(|i| i as u32).collect();
-    Ok((coords, indices))
+    let raw = poly.earcut_triangulation();
+    let vertices: Vec<f64> = raw.vertices.into_iter().flatten().collect();
+    let indices: Vec<u32> = raw.triangle_indices.into_iter().map(|i| i as u32).collect();
+    (vertices, indices)
 }
 
-fn triangulate_geometry(geom: &Geometry<f64>) -> Result<(Vec<f64>, Vec<u32>), String> {
+fn triangulate_geometry(geom: &Geometry<f64>) -> (Vec<f64>, Vec<u32>) {
     match geom {
         Geometry::Polygon(p) => triangulate_single_polygon(p),
         Geometry::MultiPolygon(mp) => {
@@ -62,13 +34,13 @@ fn triangulate_geometry(geom: &Geometry<f64>) -> Result<(Vec<f64>, Vec<u32>), St
             let mut all_indices = Vec::new();
             for p in &mp.0 {
                 let base_vertex = (all_verts.len() / 2) as u32;
-                let (v, idx) = triangulate_single_polygon(p)?;
+                let (v, idx) = triangulate_single_polygon(p);
                 all_verts.extend(v);
                 all_indices.extend(idx.into_iter().map(|i| i + base_vertex));
             }
-            Ok((all_verts, all_indices))
+            (all_verts, all_indices)
         }
-        _ => Ok((Vec::new(), Vec::new())),
+        _ => (Vec::new(), Vec::new()),
     }
 }
 
@@ -81,7 +53,7 @@ pub fn triangulate_polygons_wkb(wkbs: &[Option<&[u8]>]) -> Result<TriangulationR
             return Ok((Vec::new(), Vec::new()));
         };
         let geom = parse_wkb(bytes)?;
-        triangulate_geometry(&geom)
+        Ok(triangulate_geometry(&geom))
     });
 
     let mut vertices = Vec::new();
