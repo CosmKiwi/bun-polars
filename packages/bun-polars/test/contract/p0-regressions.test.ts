@@ -171,4 +171,30 @@ describe("P0 bug regression suite", () => {
       .withUnixDate("dt", "ymd_dt", "yyyymmdd");
     expect(withDt.row(0).ymd_dt).toBe(20240229);
   });
+
+  test("#19 & #22 collect({ engine: 'in-memory' }) and SQL RANK / EXISTS features work", () => {
+    using df = DataFrame.fromColumns({
+      id: new Int32Array([1, 2, 3]),
+      grp: ["a", "a", "b"],
+      val: new Int32Array([30, 10, 20]),
+    });
+    using allow = DataFrame.fromColumns({ grp: ["a"] });
+
+    using res = df
+      .lazy()
+      .sql(
+        `SELECT id, grp, RANK() OVER (PARTITION BY grp ORDER BY val) AS rnk
+         FROM self s
+         WHERE EXISTS (SELECT 1 FROM allow a WHERE a.grp = s.grp)
+         ORDER BY id`,
+        { allow },
+        { policy: "restricted" },
+      )
+      .collect({ engine: "in-memory" });
+
+    expect(res.rows()).toEqual([
+      { id: 1, grp: "a", rnk: 2 },
+      { id: 2, grp: "a", rnk: 1 },
+    ]);
+  });
 });

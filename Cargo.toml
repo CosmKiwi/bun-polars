@@ -26,6 +26,10 @@ polars = { git = "https://github.com/pola-rs/polars.git", tag = "py-2.2.0", defa
     "diagonal_concat",
     "concat_str",
     "dtype-full",
+    "pivot",
+    "semi_anti_join",
+    "asof_join",
+    "rank",
 ] }
 earcutr = "0.4"
 geo = "0.29"

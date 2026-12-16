@@ -89,3 +89,30 @@ Verified bugs, performance/memory inefficiencies, and documentation/packaging al
 - [x] **18. Stale JSDoc security notes**
   - **Location:** `packages/bun-polars/src/data-frame.ts`, `packages/bun-polars/src/lazy-frame.ts`
   - **Resolution:** Updated `sql()` JSDoc comments to document `{ policy: "restricted", params }` alongside OS/container isolation.
+
+---
+
+## P0 (New) — Upstream Polars `py-2.2.0` Audit Findings
+
+- [x] **19. `collect({ engine: "in-memory" })` silently runs `Engine::Auto` (Streaming)**
+  - **Location:** `crates/bun-polars-ffi/src/polars_compat.rs` (`collect_lazy`)
+  - **Resolution:** Switched `collect_lazy` to call `lf.collect_with_engine(Engine::Auto | Engine::Streaming | Engine::InMemory)` + `.unwrap_single()`, verified by Bun regression test.
+
+- [x] **20. Quoted file paths in `FROM` (`SELECT * FROM 'secret.parquet'`) bypass `policy: "restricted"`**
+  - **Location:** `crates/bun-polars-ffi/src/sql_policy.rs`, `crates/bun-polars-ffi/src/polars_compat.rs`
+  - **Resolution:** Chained Polars 2.2's native `ctx.with_file_reads(false).with_file_writes(false)` on `SQLContext` under `SqlPolicy::Restricted` **and** rejected single-quoted table path references in `sql_policy.rs`, verified by Rust + Bun security regression tests.
+
+---
+
+## P1 / P2 (New) — Polars `py-2.2.0` Feature & API Alignment
+
+- [x] **21. Narrow `may_contain_portable_cast_alias()` to `UINT8` only**
+  - **Location:** `crates/bun-polars-ffi/src/sql_policy.rs`
+  - **Resolution:** Narrowed trusted-mode fast-path trigger to `UINT8` only (avoiding unnecessary reparses on queries containing `"STRING"` / `"TEXT"`).
+
+- [x] **22. Enable missing Polars SQL Cargo features (`pivot`, `semi_anti_join`, `rank`) & clarify `cloud`/`http`**
+  - **Location:** `Cargo.toml`
+  - **Resolution:** Enabled `"pivot"`, `"semi_anti_join"`, `"asof_join"` (required by `polars-sql` for `try_get_supertype` when `semi_anti_join` is enabled), and `"rank"`, verified with a SQL `RANK() OVER (...)` + `EXISTS (...)` regression test.
+
+- [ ] **23. Future `0.2.x` Polars 2.2 API wins (`collect_batches`, `execute_with_params`, `fmt`)**
+  - **Details:** Expose true out-of-core `LazyFrame.iterBatches()` via `LazyFrame::collect_batches(...)`, evaluate `SQLContext::execute_with_params` (typed `QueryParams` + `?` placeholders), and consider Polars' native `"fmt"` feature for `df.show()`.

@@ -20,6 +20,7 @@ describe("SQL AST policy, bind parameters, cast canonicalization, and determinis
       });
 
       const blockedQueries = [
+        "SELECT * FROM 'secret.parquet'",
         "SELECT * FROM read_parquet('secret.parquet')",
         "SELECT * FROM read_csv('/etc/passwd')",
         "SELECT * FROM read_ndjson('dump.ndjson')",

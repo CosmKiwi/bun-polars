@@ -223,19 +223,21 @@ pub fn sink_parquet(lf: LazyFrame, path: &str, opts: &WriteParquetOpts) -> Resul
 }
 
 /// Materializes a `LazyFrame` using the requested engine tag:
-/// `0` = Auto (Polars 2.0 default: streaming), `1` = Streaming, `2` = In-Memory.
+/// `0` = Auto (Polars 2.x default), `1` = Streaming, `2` = In-Memory.
 pub fn collect_lazy(lf: LazyFrame, engine_tag: u8) -> Result<DataFrame, String> {
-    match engine_tag {
-        0 => lf.collect().map_err(|e| e.to_string()),
-        1 => lf.with_streaming(true).collect().map_err(|e| e.to_string()),
-        2 => lf
-            .with_streaming(false)
-            .collect()
-            .map_err(|e| e.to_string()),
-        other => Err(format!(
-            "unsupported collect engine tag: {other} (expected 0=auto, 1=streaming, 2=in-memory)"
-        )),
-    }
+    let engine = match engine_tag {
+        0 => Engine::Auto,
+        1 => Engine::Streaming,
+        2 => Engine::InMemory,
+        other => {
+            return Err(format!(
+                "unsupported collect engine tag: {other} (expected 0=auto, 1=streaming, 2=in-memory)"
+            ));
+        }
+    };
+    lf.collect_with_engine(engine)
+        .map(|res| res.unwrap_single())
+        .map_err(|e| e.to_string())
 }
 
 pub fn concat_lazy(lfs: Vec<LazyFrame>, diagonal: bool) -> Result<LazyFrame, String> {
@@ -284,6 +286,9 @@ pub fn sql_execute_with_opts(
 ) -> Result<LazyFrame, String> {
     let prepared = crate::sql_policy::prepare_sql(query, opts)?;
     let mut ctx = SQLContext::new();
+    if opts.policy == crate::sql_policy::SqlPolicy::Restricted {
+        ctx = ctx.with_file_reads(false).with_file_writes(false);
+    }
     if let Some(lf) = self_lf {
         ctx.register("self", lf);
     }
