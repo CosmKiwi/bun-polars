@@ -1,6 +1,6 @@
 # Geospatial Indexing, Line-to-Polygon Allocation & Triangulation
 
-`@cosmkiwi/bun-polars` embeds `cosmkiwi-spatial-core` (an `rstar` R-Tree, `geo::PreparedGeometry`, `geo::BooleanOps` clipping, Haversine/Euclidean length, and parallel `earcutr` triangulation) running directly over Arrow **Binary ISO WKB / PostGIS EWKB** columns in Rust with Rayon parallelism.
+`@cosmkiwi/bun-polars` embeds `cosmkiwi-spatial-core` (an `rstar` R-Tree with per-polygon component leaves, `geo::BooleanOps` clipping, Haversine/Euclidean length, and parallel `geo` / `earcut` triangulation) running directly over Arrow **Binary ISO WKB / PostGIS EWKB** columns in Rust with Rayon parallelism.
 
 ---
 
@@ -131,7 +131,7 @@ const bounds = [174.7, -41.35, 174.85, -41.25] as const; // [minX, minY, maxX, m
 using tile = df.clipToBounds("geom_wkb", bounds, "clipped_wkb");
 ```
 
-### Parallel `earcutr` polygon triangulation
+### Parallel `earcut` polygon triangulation
 
 Produces flat WebGL / Deck.gl-ready buffers directly from a WKB `Polygon` / `MultiPolygon` column:
 
@@ -156,4 +156,4 @@ const { vertices, indices, featureOffsets } = polygons.triangulatePolygons("geom
 | `df.geometryLength(geomCol, targetCol, { crsMode? })` | Parallel Haversine or Euclidean line length |
 | `df.allocateLineToPolygons(idx, opts)` | Non-destructive line-to-polygon allocation (`weights` / `clipped`) |
 | `df.clipToBounds(geomCol, [minX, minY, maxX, maxY], targetCol?)` | Clip WKB geometries to bounding box |
-| `df.triangulatePolygons(geomCol)` | Parallel `earcutr` triangulation → `{ vertices, indices, featureOffsets }` |
+| `df.triangulatePolygons(geomCol)` | Parallel `earcut` triangulation → `{ vertices, indices, featureOffsets }` |

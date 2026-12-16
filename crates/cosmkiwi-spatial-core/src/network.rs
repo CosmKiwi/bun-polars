@@ -1,17 +1,53 @@
-//! Network & flow connectivity engine (`petgraph` + CSR binary `.graph.bin` serialization).
+//! Network & flow connectivity engine (cached CSR adjacency + `.graph.bin` binary serialization).
 
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, VecDeque};
 use std::sync::OnceLock;
 
 use geo::{Coord, Distance, Euclidean, Geometry, Haversine, Point};
-use petgraph::algo::astar;
-use petgraph::graph::{DiGraph, NodeIndex};
-use petgraph::unionfind::UnionFind;
 use rstar::{AABB, RTree, RTreeObject};
 
 use crate::length::{CrsMode, geometry_length};
 use crate::wkb_io::parse_wkb;
+
+/// Compact iterative path-compressed Union-Find (disjoint-set union).
+struct UnionFind {
+    parent: Vec<usize>,
+    rank: Vec<u8>,
+}
+
+impl UnionFind {
+    fn new(n: usize) -> Self {
+        Self {
+            parent: (0..n).collect(),
+            rank: vec![0; n],
+        }
+    }
+
+    fn find(&mut self, mut x: usize) -> usize {
+        while self.parent[x] != x {
+            self.parent[x] = self.parent[self.parent[x]];
+            x = self.parent[x];
+        }
+        x
+    }
+
+    fn union(&mut self, a: usize, b: usize) {
+        let ra = self.find(a);
+        let rb = self.find(b);
+        if ra == rb {
+            return;
+        }
+        match self.rank[ra].cmp(&self.rank[rb]) {
+            Ordering::Less => self.parent[ra] = rb,
+            Ordering::Greater => self.parent[rb] = ra,
+            Ordering::Equal => {
+                self.parent[rb] = ra;
+                self.rank[ra] += 1;
+            }
+        }
+    }
+}
 
 const CSR_MAGIC: &[u8; 4] = b"CKGR";
 const CSR_VERSION: u16 = 1;
@@ -285,7 +321,7 @@ impl NetworkGraph {
     /// Computes weakly connected components across open edges via Union-Find.
     /// Returns per-edge `(component_id, component_size, is_isolated)`.
     pub fn connected_components(&self) -> ComponentsResult {
-        let mut uf = UnionFind::<usize>::new(self.num_nodes as usize);
+        let mut uf = UnionFind::new(self.num_nodes as usize);
         for e in &self.edges {
             if e.is_open {
                 uf.union(e.from as usize, e.to as usize);
@@ -584,14 +620,15 @@ impl NetworkGraph {
         })
     }
 
-    /// Computes least-cost path between `from_node` and `to_node` over open edges using `petgraph::algo::astar`.
+    /// Computes least-cost path between `from_node` and `to_node` over open edges using cached CSR Dijkstra.
     pub fn shortest_path(&self, from_node: u32, to_node: u32) -> Option<ShortestPathResult> {
         self.shortest_path_with_costs(from_node, to_node, None)
             .ok()
             .flatten()
     }
 
-    /// Computes least-cost path using optional per-edge custom costs (falling back to `length_m`).
+    /// Computes least-cost path using optional per-edge custom costs (falling back to `length_m`)
+    /// directly over the cached CSR adjacency without allocating a temporary graph.
     pub fn shortest_path_with_costs(
         &self,
         from_node: u32,
@@ -610,44 +647,109 @@ impl NetworkGraph {
         if from_node >= self.num_nodes || to_node >= self.num_nodes {
             return Ok(None);
         }
-        let mut g =
-            DiGraph::<u32, (usize, f64)>::with_capacity(self.num_nodes as usize, self.edges.len());
-        let nodes: Vec<NodeIndex> = (0..self.num_nodes).map(|id| g.add_node(id)).collect();
+        if from_node == to_node {
+            return Ok(Some(ShortestPathResult {
+                node_ids: vec![from_node],
+                edge_indices: Vec::new(),
+                total_cost: 0.0,
+            }));
+        }
 
-        for (ei, e) in self.edges.iter().enumerate() {
-            if !e.is_open {
+        #[derive(Clone, Copy)]
+        struct State {
+            cost: f64,
+            node: usize,
+        }
+        impl PartialEq for State {
+            fn eq(&self, other: &Self) -> bool {
+                self.cost == other.cost && self.node == other.node
+            }
+        }
+        impl Eq for State {}
+        impl PartialOrd for State {
+            fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+                Some(self.cmp(other))
+            }
+        }
+        impl Ord for State {
+            fn cmp(&self, other: &Self) -> Ordering {
+                other
+                    .cost
+                    .total_cmp(&self.cost)
+                    .then_with(|| other.node.cmp(&self.node))
+            }
+        }
+
+        let n_nodes = self.num_nodes as usize;
+        let start = from_node as usize;
+        let goal = to_node as usize;
+        let adj = self.adjacency();
+
+        let mut dist = vec![f64::INFINITY; n_nodes];
+        let mut prev = vec![(u32::MAX, u32::MAX); n_nodes]; // (prev_node, prev_edge_idx)
+        let mut heap = BinaryHeap::new();
+
+        dist[start] = 0.0;
+        heap.push(State {
+            cost: 0.0,
+            node: start,
+        });
+
+        while let Some(State { cost, node }) = heap.pop() {
+            if node == goal {
+                let mut node_ids = Vec::new();
+                let mut edge_indices = Vec::new();
+                let mut cur = goal;
+                node_ids.push(cur as u32);
+                while cur != start {
+                    let (p_node, p_edge) = prev[cur];
+                    edge_indices.push(p_edge);
+                    cur = p_node as usize;
+                    node_ids.push(cur as u32);
+                }
+                node_ids.reverse();
+                edge_indices.reverse();
+                return Ok(Some(ShortestPathResult {
+                    node_ids,
+                    edge_indices,
+                    total_cost: cost,
+                }));
+            }
+            if cost > dist[node] {
                 continue;
             }
-            let weight = custom_costs.map_or(e.length_m, |c| c[ei].max(0.0));
-            g.add_edge(nodes[e.from as usize], nodes[e.to as usize], (ei, weight));
-            if !self.directed {
-                g.add_edge(nodes[e.to as usize], nodes[e.from as usize], (ei, weight));
-            }
-        }
 
-        let start = nodes[from_node as usize];
-        let goal = nodes[to_node as usize];
-        let Some((total_cost, path)) = astar(&g, start, |n| n == goal, |e| e.weight().1, |_| 0.0)
-        else {
-            return Ok(None);
-        };
+            let mut relax = |next: usize, edge_idx: usize, default_w: f64| {
+                let w = custom_costs.map_or(default_w, |c| c[edge_idx].max(0.0));
+                if !w.is_finite() {
+                    return;
+                }
+                let nc = cost + w;
+                if nc < dist[next] {
+                    dist[next] = nc;
+                    prev[next] = (node as u32, edge_idx as u32);
+                    heap.push(State {
+                        cost: nc,
+                        node: next,
+                    });
+                }
+            };
 
-        let node_ids: Vec<u32> = path.iter().map(|&n| g[n]).collect();
-        let mut edge_indices = Vec::with_capacity(path.len().saturating_sub(1));
-        for pair in path.windows(2) {
-            if let Some(edge_ref) = g
-                .edges_connecting(pair[0], pair[1])
-                .min_by(|a, b| a.weight().1.total_cmp(&b.weight().1))
+            for &(next, edge_idx, default_w) in
+                &adj.fwd_edges[adj.fwd_row_ptr[node]..adj.fwd_row_ptr[node + 1]]
             {
-                edge_indices.push(edge_ref.weight().0 as u32);
+                relax(next, edge_idx, default_w);
+            }
+            if !self.directed {
+                for &(next, edge_idx, default_w) in
+                    &adj.rev_edges[adj.rev_row_ptr[node]..adj.rev_row_ptr[node + 1]]
+                {
+                    relax(next, edge_idx, default_w);
+                }
             }
         }
 
-        Ok(Some(ShortestPathResult {
-            node_ids,
-            edge_indices,
-            total_cost,
-        }))
+        Ok(None)
     }
 
     /// Serializes the network graph into a compact binary CSR `.graph.bin` artifact

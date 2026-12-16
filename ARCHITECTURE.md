@@ -13,7 +13,7 @@
 1. **Zero Row-Object Materialization Across FFI:** Millions of rows remain in contiguous Apache Arrow buffers from Parquet/CSV/NDJSON/Arrow IPC ingest through SQL transforms, spatial joins, line-to-polygon clipping, and network flow tracing—exposed to TypeScript binary packers only as contiguous `TypedArray` / packed binary buffers or streamed batches.
 2. **Low-Maintenance Upstream Polars Tracking:** Only one thin glue crate (`bun-polars-ffi`) imports `polars`, with all version-sensitive Polars calls isolated behind `src/polars_compat.rs`. The workspace tracks upstream `pola-rs/polars` `py-*` release tags (e.g., `py-2.2.0`) via an automated weekly CI workflow (`polars-update.yml`) and contract test suite.
 3. **Dual-Target Execution (Native `bun:ffi` + Edge/Browser `wasm32`):** The spatial and network core compiles cleanly to both multi-threaded native shared libraries (`cdylib` via `bun:ffi` with `rayon` parallelism) and single-threaded WebAssembly (`wasm32-unknown-unknown` via `wasm-bindgen`, ~657 KB raw `.wasm` / ~369 KB packaged npm artifact) for edge workers and browser runtimes.
-4. **Domain-Agnostic Core:** Keeps application-specific binary file framing in TypeScript while providing generic, high-throughput Arrow `TypedArray` / packed binary accessors and Rust geometry prep (`earcutr` triangulation, tile clipping) in the engine.
+4. **Domain-Agnostic Core:** Keeps application-specific binary file framing in TypeScript while providing generic, high-throughput Arrow `TypedArray` / packed binary accessors and Rust geometry prep (`geo` / `earcut` triangulation, tile clipping) in the engine.
 5. **Bounded Memory, Performance & Panic-Safe FFI:** Supports lazy scans (`scanParquet`, `scanCsv`, including remote HTTP Range reads via Polars `cloud`), streaming sinks (`sinkParquet`), `mimalloc` global allocation, generational handle disposal (`[Symbol.dispose]()`), `catch_unwind` panic boundaries, and explicit buffer ownership.
 
 ---
@@ -45,8 +45,8 @@ The Rust repository is structured as a three-crate Cargo workspace (Rust Edition
 │  • Spatial R-Tree indexing (`rstar`) & point-in-polygon (`geo`)            │
 │  • Geodesic (Haversine) & planar (Euclidean) line lengths (`crsMode`)      │
 │  • Non-destructive line-to-polygon clipping & bounds clipping (`geo`)      │
-│  • Graph topology, tracing, flow accumulation, A* & CSR export (`petgraph`)│
-│  • Parallel polygon triangulation (`earcutr`)                              │
+│  • Graph topology, tracing, flow accumulation, Dijkstra & CSR export       │
+│  • Parallel polygon triangulation (`geo` / `earcut`)                       │
 │  • Optional `parallel` feature (`rayon` gated on `not(target_arch="wasm32")`)
 └─────────────────────────────────────┬──────────────────────────────────────┘
                                       │ wasm-bindgen (`--target bundler` & `--target web`)
@@ -142,7 +142,7 @@ Apportions linear features across intersecting polygons **without mutating or dr
 * **Antimeridian Note:** Planar `geo::BooleanOps::clip` in `EPSG:4326` works accurately away from `±180°`; datasets spanning the antimeridian should normalize longitudes (`lon < 0 ? lon + 360 : lon`) or project to a local projected CRS (with `crsMode: "projected"`) prior to clipping.
 
 ### 5.3 Network & Flow Connectivity (`NetworkGraph`)
-Builds directed or undirected topological graphs (`petgraph` + Compressed Sparse Row CSR) directly from edge `DataFrame`s:
+Builds directed or undirected topological graphs (native cached CSR adjacency + Compressed Sparse Row `.graph.bin`) directly from edge `DataFrame`s:
 
 * **Dual Graph Construction:**
   1. *Topological (`NetworkGraph.fromEdges`):* Uses explicit `from_node` / `to_node` / `length_m` (and optional `is_open`) columns.
@@ -151,7 +151,7 @@ Builds directed or undirected topological graphs (`petgraph` + Compressed Sparse
   * `connectedComponents()`: Union-Find island/orphan detection (`edge_idx`, `component_id`, `component_size`, `is_isolated`).
   * `trace({ seeds, direction, maxDistanceMeters, maxHops })`: Upstream/downstream/both Dijkstra traversal respecting open/closed edge status (`edge_idx`, `is_reachable`, `hop_count`, `network_distance_m`).
   * `accumulateFlow(df, { demandCol, cycleHandling })`: Reverse topological rollup from extremities to outfalls/sinks (`edge_idx`, `cumulative_<metric>`, `upstream_edge_count`).
-  * `shortestPath(fromNode, toNode, cost?)`: Least-cost routing via `petgraph::algo::astar`, using edge `length_m` by default or an optional custom `costCol`.
+  * `shortestPath(fromNode, toNode, cost?)`: Least-cost routing via cached CSR Dijkstra, using edge `length_m` by default or an optional custom `costCol`.
 * **Edge Portability:** Serializes to a compact binary CSR `.graph.bin` (`CKGR` header) artifact via `toCsr()` / `fromCsr()` for low-latency live tracing inside edge workers via `edge-spatial-wasm` (Polars tabular execution remains native-only; WASM executes only `cosmkiwi-spatial-core` algorithms within single-threaded linear memory).
 
 ---
@@ -167,7 +167,7 @@ Rather than embedding application-specific binary file formats inside Rust, `@co
 * **Batched Arrow Streaming (`df.iterBatches(batchSize)`):**
   * Yields sliced `DataFrame` handles with automatic disposal on each iteration, bounding per-batch JS materialization when iterating an eager `DataFrame` (for full-pipeline bounded memory without materializing the entire table, use lazy `scanParquet()` → `sinkParquet()`).
 * **Generic Tile & Polygon Render Prep (`cosmkiwi-spatial-core`):**
-  * `df.triangulatePolygons(geomCol)` — Parallel `earcutr` triangulation across WKB polygons returning flat `{ vertices: Float64Array, indices: Uint32Array, featureOffsets: Uint32Array }`.
+  * `df.triangulatePolygons(geomCol)` — Parallel `geo` (`earcut`) triangulation across WKB polygons returning flat `{ vertices: Float64Array, indices: Uint32Array, featureOffsets: Uint32Array }`.
   * `df.clipToBounds(geomCol, bounds, targetCol?)` — Clips geometries against `[minX, minY, maxX, maxY]` bounding boxes in Rust (`geo::BooleanOps::clip` / `intersection`).
 
 ---

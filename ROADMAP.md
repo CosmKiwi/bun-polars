@@ -94,7 +94,8 @@ Hardened the FFI, SQL, and spatial foundations under concurrent and hostile work
 - **Extended Spatial & Graph Capabilities:**
   - GeoParquet metadata / CRS preservation and polygon-to-polygon spatial joins / overlay operations.
   - Pure-Rust raster/DEM contour polygonization (`contoursFromGrid` via marching squares, native + `wasm32`, zero GDAL) converting flat elevation grids into WKB contour/inundation polygons ready for `SpatialIndex`, `simplify()`, and `triangulatePolygons()`.
-  - Local OpenStreetMap `.osm.pbf` reader (`readOsmPbf` / `scanOsmPbf` via pure-Rust `osmpbf`) producing Polars DataFrames of nodes and routable edges with WKB geometries that feed directly into `SpatialIndex` (`rstar`) and `NetworkGraph` (`petgraph`).
+  - Local OpenStreetMap `.osm.pbf` reader (`readOsmPbf` / `scanOsmPbf` via pure-Rust `osmpbf`) producing Polars DataFrames of nodes and routable edges with WKB geometries that feed directly into `SpatialIndex` (`rstar`) and `NetworkGraph` (native CSR).
+  - Tarjan's single-point-of-failure analysis (`bridges()` / `articulationPoints()`) directly over cached CSR adjacency (native + `wasm32`, zero extra dependencies) for identifying critical pipes, cables, and junctions.
   - Incremental graph mutation / dynamic edge-weight overlays without rebuilding the full CSR `.graph.bin`.
 - **Enterprise & Interop (`0.3.x+` → `1.0.0`):**
   - **Arrow C Data Interface Interop:** Zero-copy Arrow C Data Interface handoff with explicit ownership/lifetime contracts for interop with other native analytics libraries.

@@ -67,7 +67,7 @@ for (const meta of GUIDES) {
 // 2. Write concise AX-focused llms.txt to docs-site/llms.txt and packages/bun-polars/llms.txt
 const llmsTxt = `# @cosmkiwi/bun-polars (v${pkg.version})
 
-> Native Rust Polars 2.x SQL / LazyFrame, geospatial (rstar R-Tree, geo clipping, earcutr triangulation), and network connectivity (petgraph + .graph.bin CSR) engine for Bun (\`bun:ffi\`, Bun >= 1.2) and Edge/Browser runtimes (\`@cosmkiwi/edge-spatial-wasm\`, single-threaded \`wasm32\`).
+> Native Rust Polars 2.x SQL / LazyFrame, geospatial (rstar R-Tree, geo clipping, earcut triangulation), and network connectivity (native CSR + .graph.bin) engine for Bun (\`bun:ffi\`, Bun >= 1.2) and Edge/Browser runtimes (\`@cosmkiwi/edge-spatial-wasm\`, single-threaded \`wasm32\`).
 
 ---
 

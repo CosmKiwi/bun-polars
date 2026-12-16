@@ -25,7 +25,7 @@ Run analytical SQL, process large geospatial datasets, apportion linear features
 
 ## Workspace Layout
 
-- `crates/cosmkiwi-spatial-core`: Pure-Rust WKB/EWKB, `rstar` spatial indexing, non-destructive line-to-polygon allocation/clipping, `earcutr` triangulation, and `petgraph` / CSR network connectivity (`parallel` feature for `rayon`, compiles cleanly to `wasm32-unknown-unknown`).
+- `crates/cosmkiwi-spatial-core`: Pure-Rust WKB/EWKB, `rstar` spatial indexing, non-destructive line-to-polygon allocation/clipping, `geo` (`earcut`) triangulation, and native CSR network connectivity (`parallel` feature for `rayon`, compiles cleanly to `wasm32-unknown-unknown`).
 - `crates/bun-polars-ffi`: Thin `cdylib` glue crate (sole `polars` dependency, isolated behind `src/polars_compat.rs`) with `Arc<NativeResource>` generational handles (per-`DataFrame` `parking_lot::RwLock` and lock-free immutable reads) and `catch_unwind` panic boundaries.
 - `crates/edge-spatial-wasm`: Single-threaded `wasm-bindgen` bindings for Cloudflare Workers (R2 range reads) and browser runtimes (`@cosmkiwi/edge-spatial-wasm`).
 - `packages/bun-polars`: TypeScript API (`@cosmkiwi/bun-polars`) with deterministic `[Symbol.dispose]()` (`using`) cleanup.
@@ -74,7 +74,7 @@ _(TypeScript note: if your `tsconfig.json` defines a custom `"lib"` array, inclu
 
 **Strongest fit:**
 - **Bun ETL & binary packers:** Reading Parquet/CSV/NDJSON/Arrow IPC, transforming via Polars SQL, and extracting `toTypedArray()` / `toBinaryBuffers()` without materializing millions of JS row objects.
-- **Geospatial & network pipelines:** Point-in-polygon (`rstar`), non-destructive line-to-polygon allocation/clipping (`geo`), polygon triangulation (`earcutr`), and directed/undirected graph tracing, flow accumulation, and A* routing (`petgraph` + `.graph.bin` CSR).
+- **Geospatial & network pipelines:** Point-in-polygon (`rstar`), non-destructive line-to-polygon allocation/clipping (`geo`), polygon triangulation (`geo` / `earcut`), and directed/undirected graph tracing, flow accumulation, and shortest-path routing (native CSR + `.graph.bin`).
 - **Edge & browser spatial/graph queries:** Running the same pure-Rust spatial/network core in Cloudflare Workers or browsers via `@cosmkiwi/edge-spatial-wasm` (~657 KB raw `.wasm` / ~369 KB packaged npm artifact, single-threaded, zero `SharedArrayBuffer` / COOP-COEP requirement).
 
 **When another local/edge tool is a better fit:**
@@ -144,7 +144,7 @@ All direct Polars calls are isolated in `crates/bun-polars-ffi/src/polars_compat
 
 ## Inspirations & References
 
-- **Core Foundations:** Built on [Polars](https://pola.rs/) (Arrow-native SQL & streaming engine), [Bun](https://bun.sh/) (`bun:ffi`), and the Rust geospatial/graph ecosystem ([`geo`](https://github.com/georust/geo), [`rstar`](https://github.com/georust/rstar), [`earcutr`](https://github.com/frewsxcv/earcutr), [`petgraph`](https://github.com/petgraph/petgraph), and [`mimalloc`](https://github.com/microsoft/mimalloc)).
+- **Core Foundations:** Built on [Polars](https://pola.rs/) (Arrow-native SQL & streaming engine), [Bun](https://bun.sh/) (`bun:ffi`), and the Rust geospatial ecosystem ([`geo`](https://github.com/georust/geo), [`rstar`](https://github.com/georust/rstar), and [`mimalloc`](https://github.com/microsoft/mimalloc)).
 - **Polars 2.x Streaming & Spilling:** Khuyen Tran ([CodeCut](https://codecut.ai/)) — practical benchmarks on Polars 2.x streaming defaults, partitioned group-bys, spilling joins, and DuckDB vs. Polars memory trade-offs.
 - **Production Embedded TypeScript Analytics:** Barry Jones (Violet Labs, _Ducks in a Row_) — production container lessons on allocator RSS retention, isolated spill directories, and safe SQL sandboxing for multi-tenant dashboards and AI agents.
 - **Future Geospatial & Distributed Directions:** Geoff Boeing ([OSMnx](https://osmnx.readthedocs.io/)) for local `.osm.pbf` road/network graph extraction and Hardcharger for Parquet row-group sharding patterns (see [ROADMAP.md](https://github.com/CosmKiwi/bun-polars/blob/main/ROADMAP.md)).

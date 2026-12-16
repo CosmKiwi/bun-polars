@@ -127,3 +127,11 @@ Verified bugs, performance/memory inefficiencies, and documentation/packaging al
 
 - [ ] **25. Future `0.2.x` `geo 0.34` primitives (`IntervalTreeMultiPolygon`, `BallTree`, `distance_within`, `Buffer`, `MakeValid`, `Substring`)**
   - **Details:** Evaluate `IntervalTreeMultiPolygon` ($O(\log V)$ PiP for high-vertex coastal polygons), `BallTree` vs `rstar` for `PointIndex`, `Distance::distance_within` for `SpatialIndex.nearest`, and pure-Rust `Buffer` / `MakeValid` / `Substring` with zero GEOS/C++ deps.
+
+---
+
+## P1 (New) — Upstream `petgraph` Audit Findings
+
+- [x] **26. Run `shortest_path_with_costs()` on `CachedCsrAdjacency` & drop `petgraph` (+ `indexmap` / `fixedbitset`)**
+  - **Location:** `Cargo.toml`, `crates/cosmkiwi-spatial-core/Cargo.toml`, `crates/cosmkiwi-spatial-core/src/network.rs`
+  - **Resolution:** Replaced per-call `petgraph::DiGraph` + `astar` with flat-array Dijkstra directly over `self.adjacency()` (`OnceLock<CachedCsrAdjacency>`), replaced `petgraph::unionfind::UnionFind` with a compact path-compressed `UnionFind`, removed `petgraph` from `Cargo.toml` / `Cargo.lock`, and added Tarjan's CSR `bridges()` / `articulationPoints()` to `ROADMAP.md` (`0.3.x`).

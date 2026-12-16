@@ -4,13 +4,13 @@ Guidance for AI coding agents and contributors working in this repository.
 
 ## Project Overview
 
-`@cosmkiwi/bun-polars` is a native Rust columnar analytics (Polars 2.x SQL / `LazyFrame`), geospatial (`rstar`, `geo`, `earcutr`), and network connectivity (`petgraph` + `.graph.bin` CSR) engine for **Bun (`bun:ffi`)** and **Edge/Browser runtimes (`@cosmkiwi/edge-spatial-wasm`, `wasm32`)**.
+`@cosmkiwi/bun-polars` is a native Rust columnar analytics (Polars 2.x SQL / `LazyFrame`), geospatial (`rstar`, `geo` / `earcut`), and network connectivity (native CSR + `.graph.bin`) engine for **Bun (`bun:ffi`)** and **Edge/Browser runtimes (`@cosmkiwi/edge-spatial-wasm`, `wasm32`)**.
 
 ### Repository Map
 
 | Path | Responsibility |
 | :--- | :--- |
-| `crates/cosmkiwi-spatial-core/` | Pure-Rust WKB/EWKB, `rstar` R-Tree, line-to-polygon allocation/clipping, `earcutr` triangulation, `petgraph` + CSR `.graph.bin`. **Zero Polars, Bun, or JS dependencies** (`parallel` feature toggles `rayon`; must compile cleanly on `wasm32-unknown-unknown`). |
+| `crates/cosmkiwi-spatial-core/` | Pure-Rust WKB/EWKB, `rstar` R-Tree, line-to-polygon allocation/clipping, `geo` (`earcut`) triangulation, native CSR graph engine + `.graph.bin`. **Zero Polars, Bun, or JS dependencies** (`parallel` feature toggles `rayon`; must compile cleanly on `wasm32-unknown-unknown`). |
 | `crates/bun-polars-ffi/` | Thin `cdylib` FFI bridge for Bun. **Sole `polars` dependency** in the workspace, isolated behind `src/polars_compat.rs`. Uses `Arc<NativeResource>` generational handles (`src/registry.rs`), `sqlparser` fail-closed AST policy (`src/sql_policy.rs`), and `catch_unwind` panic boundaries. |
 | `crates/edge-spatial-wasm/` | Single-threaded `wasm-bindgen` wrapper around `cosmkiwi-spatial-core` (`@cosmkiwi/edge-spatial-wasm`, no `SharedArrayBuffer`). |
 | `packages/bun-polars/` | TypeScript API (`@cosmkiwi/bun-polars`) implementing `Disposable` (`using`), `LazyFrame`, `DataFrame`, `Column`, `StringView`, `BinaryView`, `SpatialIndex`, and `NetworkGraph`. |

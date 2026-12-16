@@ -12,6 +12,5 @@ parallel = ["dep:rayon", "geo/multithreading"]
 
 [dependencies]
 geo = { workspace = true }
-petgraph = { workspace = true }
 rayon = { workspace = true, optional = true }
 rstar = { workspace = true }

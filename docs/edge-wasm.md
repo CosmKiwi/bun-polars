@@ -108,7 +108,7 @@ const clipped: Uint8Array | undefined = clipWkbToBounds(
 // Haversine ("geographic") or Euclidean ("projected") length in meters
 const meters: number = geometryLengthWkb(lineWkbBytes, "geographic");
 
-// On-the-fly earcutr triangulation of a single WKB polygon
+// On-the-fly earcut triangulation of a single WKB polygon
 const tri = triangulatePolygonWkb(polyWkbBytes);
 try {
   const vertices: Float64Array = tri.vertices;
