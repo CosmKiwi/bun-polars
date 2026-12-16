@@ -48,15 +48,12 @@ macro_rules! export_numeric_ca {
         let mut data = Vec::<u8>::with_capacity(len * elem_size);
 
         let validity = if !has_nulls {
-            if let Ok(slice) = $ca.cont_slice() {
+            for arr in $ca.downcast_iter() {
+                let slice: &[$ty] = arr.values().as_slice();
                 let byte_slice = unsafe {
                     std::slice::from_raw_parts(slice.as_ptr() as *const u8, slice.len() * elem_size)
                 };
                 data.extend_from_slice(byte_slice);
-            } else {
-                for v in $ca.into_no_null_iter() {
-                    data.extend_from_slice(&v.to_ne_bytes());
-                }
             }
             None
         } else if let Some(fill) = $fill_null {
@@ -68,16 +65,16 @@ macro_rules! export_numeric_ca {
             None
         } else {
             let mut val_mask = Vec::<u8>::with_capacity(len);
-            for opt in $ca.iter() {
-                match opt {
-                    Some(v) => {
-                        data.extend_from_slice(&v.to_ne_bytes());
-                        val_mask.push(1);
-                    }
-                    None => {
-                        data.extend_from_slice(&(0 as $ty).to_ne_bytes());
-                        val_mask.push(0);
-                    }
+            for arr in $ca.downcast_iter() {
+                let slice: &[$ty] = arr.values().as_slice();
+                let byte_slice = unsafe {
+                    std::slice::from_raw_parts(slice.as_ptr() as *const u8, slice.len() * elem_size)
+                };
+                data.extend_from_slice(byte_slice);
+                if let Some(bm) = arr.validity() {
+                    val_mask.extend(bm.iter().map(u8::from));
+                } else {
+                    val_mask.resize(val_mask.len() + slice.len(), 1);
                 }
             }
             Some(val_mask)
@@ -95,15 +92,15 @@ macro_rules! export_numeric_ca {
     }};
 }
 
-/// Rechunks a numeric or boolean column and exports contiguous raw bytes + optional
-/// dense validity mask (`1` = valid, `0` = null).
+/// Exports a numeric or boolean column as contiguous raw bytes + optional
+/// dense validity mask (`1` = valid, `0` = null) without unnecessary rechunking.
 pub fn export_typed_array(
     df: &DataFrame,
     col_name: &str,
     opts: &ToTypedArrayOpts,
 ) -> Result<TypedArrayExport, String> {
     let col = df.column(col_name).map_err(|e| e.to_string())?;
-    let series = col.as_materialized_series().rechunk();
+    let series = col.as_materialized_series();
 
     match series.dtype() {
         DataType::UInt8 => export_numeric_ca!(
@@ -166,6 +163,18 @@ pub fn export_typed_array(
             f64,
             opts.fill_null
         ),
+        DataType::Date => export_numeric_ca!(
+            series.date().map_err(|e| e.to_string())?.physical(),
+            "i32",
+            i32,
+            opts.fill_null
+        ),
+        DataType::Datetime(_, _) => export_numeric_ca!(
+            series.datetime().map_err(|e| e.to_string())?.physical(),
+            "i64",
+            i64,
+            opts.fill_null
+        ),
         DataType::Boolean => {
             let ca = series.bool().map_err(|e| e.to_string())?;
             let len = ca.len();
@@ -214,27 +223,19 @@ pub fn export_typed_array(
     }
 }
 
-/// Rechunks a `String` (`Utf8View`) or `Binary` (`BinaryView`) column and normalizes
-/// it into contiguous `(offsets, data, validity?)` buffers.
+/// Exports a `String` (`Utf8View`) or `Binary` (`BinaryView`) column directly into
+/// contiguous `(offsets, data, validity?)` buffers in a single pass without rechunking.
 /// Uses `u32` offsets by default and upgrades to `u64` offsets if total payload exceeds `u32::MAX`.
 pub fn export_binary_buffers(
     df: &DataFrame,
     col_name: &str,
 ) -> Result<BinaryBuffersExport, String> {
     let col = df.column(col_name).map_err(|e| e.to_string())?;
-    let series = col.as_materialized_series().rechunk();
+    let series = col.as_materialized_series();
 
-    let (is_utf8, len, has_nulls, total_bytes): (bool, usize, bool, usize) = match series.dtype() {
-        DataType::String => {
-            let ca = series.str().map_err(|e| e.to_string())?;
-            let total: usize = ca.iter().map(|o| o.map_or(0, str::len)).sum();
-            (true, ca.len(), ca.null_count() > 0, total)
-        }
-        DataType::Binary => {
-            let ca = series.binary().map_err(|e| e.to_string())?;
-            let total: usize = ca.iter().map(|o| o.map_or(0, <[u8]>::len)).sum();
-            (false, ca.len(), ca.null_count() > 0, total)
-        }
+    let (is_utf8, len, has_nulls) = match series.dtype() {
+        DataType::String => (true, series.len(), series.null_count() > 0),
+        DataType::Binary => (false, series.len(), series.null_count() > 0),
         other => {
             return Err(format!(
                 "toBinaryBuffers expects String or Binary column, got '{col_name}' of dtype {other}"
@@ -242,25 +243,14 @@ pub fn export_binary_buffers(
         }
     };
 
-    let use_u64 = total_bytes > u32::MAX as usize;
-    let offset_width: u8 = if use_u64 { 8 } else { 4 };
-    let mut offsets = Vec::<u8>::with_capacity((len + 1) * offset_width as usize);
-    let mut data = Vec::<u8>::with_capacity(total_bytes);
+    let mut offsets_u64 = Vec::<u64>::with_capacity(len + 1);
+    offsets_u64.push(0);
+    let mut data = Vec::<u8>::with_capacity(len.saturating_mul(16));
     let mut validity = if has_nulls {
         Some(Vec::<u8>::with_capacity(len))
     } else {
         None
     };
-
-    let push_offset = |buf: &mut Vec<u8>, pos: usize| {
-        if use_u64 {
-            buf.extend_from_slice(&(pos as u64).to_ne_bytes());
-        } else {
-            buf.extend_from_slice(&(pos as u32).to_ne_bytes());
-        }
-    };
-
-    push_offset(&mut offsets, 0);
 
     if is_utf8 {
         let ca = series.str().map_err(|e| e.to_string())?;
@@ -278,7 +268,7 @@ pub fn export_binary_buffers(
                     }
                 }
             }
-            push_offset(&mut offsets, data.len());
+            offsets_u64.push(data.len() as u64);
         }
     } else {
         let ca = series.binary().map_err(|e| e.to_string())?;
@@ -296,9 +286,30 @@ pub fn export_binary_buffers(
                     }
                 }
             }
-            push_offset(&mut offsets, data.len());
+            offsets_u64.push(data.len() as u64);
         }
     }
+
+    let use_u64 = data.len() > u32::MAX as usize;
+    let offset_width: u8 = if use_u64 { 8 } else { 4 };
+    let offsets = if use_u64 {
+        let byte_slice = unsafe {
+            std::slice::from_raw_parts(
+                offsets_u64.as_ptr() as *const u8,
+                offsets_u64.len() * std::mem::size_of::<u64>(),
+            )
+        };
+        byte_slice.to_vec()
+    } else {
+        let offsets_u32: Vec<u32> = offsets_u64.into_iter().map(|v| v as u32).collect();
+        let byte_slice = unsafe {
+            std::slice::from_raw_parts(
+                offsets_u32.as_ptr() as *const u8,
+                offsets_u32.len() * std::mem::size_of::<u32>(),
+            )
+        };
+        byte_slice.to_vec()
+    };
 
     Ok(BinaryBuffersExport {
         meta: BinaryBuffersMeta {

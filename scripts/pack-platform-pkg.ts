@@ -127,7 +127,14 @@ if (opts.mode === "native") {
       import: "./dist/index.js",
     },
   };
-  pkg.files = ["dist/**/*.js", "dist/**/*.d.ts", "dist/**/*.map", "README.md", "LICENSE"];
+  pkg.files = [
+    "dist/**/*.js",
+    "dist/**/*.d.ts",
+    "dist/**/*.map",
+    "llms.txt",
+    "README.md",
+    "LICENSE",
+  ];
   pkg.optionalDependencies = {
     "@cosmkiwi/bun-polars-linux-x64": opts.version,
     "@cosmkiwi/bun-polars-linux-arm64": opts.version,

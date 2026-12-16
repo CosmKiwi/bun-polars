@@ -32,8 +32,8 @@ impl CrsMode {
 #[inline]
 pub fn linestring_length(line: &LineString<f64>, crs: CrsMode) -> f64 {
     match crs {
-        CrsMode::Geographic => line.length::<Haversine>(),
-        CrsMode::Projected => line.length::<Euclidean>(),
+        CrsMode::Geographic => Haversine.length(line),
+        CrsMode::Projected => Euclidean.length(line),
     }
 }
 

@@ -1,6 +1,6 @@
 # Network Connectivity, Tracing, Flow & `.graph.bin` Export
 
-`NetworkGraph` exposes `cosmkiwi-spatial-core`'s `petgraph`-backed connectivity engine for utility networks, road/transit graphs, and entity graphs — plus compact binary **Compressed Sparse Row (`.graph.bin`)** serialization for zero-overhead loading in `@cosmkiwi/edge-spatial-wasm`.
+`NetworkGraph` exposes `cosmkiwi-spatial-core`'s native cached-CSR connectivity engine for utility networks, road/transit graphs, and entity graphs — plus compact binary **Compressed Sparse Row (`.graph.bin`)** serialization for zero-overhead loading in `@cosmkiwi/edge-spatial-wasm`.
 
 ---
 

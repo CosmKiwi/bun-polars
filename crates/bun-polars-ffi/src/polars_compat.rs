@@ -9,6 +9,7 @@ use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use polars::polars_utils::compression::{GzipLevel, ZstdLevel};
 use polars::prelude::*;
 use polars::sql::SQLContext;
 use serde::{Deserialize, Serialize};
@@ -46,6 +47,8 @@ pub struct CsvOpts {
 pub struct WriteParquetOpts {
     pub compression: Option<String>,
     pub compression_level: Option<i32>,
+    pub row_group_size: Option<usize>,
+    pub data_page_size: Option<usize>,
 }
 
 #[derive(Debug, Serialize)]
@@ -65,8 +68,30 @@ fn parse_parquet_compression(opts: &WriteParquetOpts) -> Result<ParquetCompressi
         "uncompressed" | "none" => Ok(ParquetCompression::Uncompressed),
         "snappy" => Ok(ParquetCompression::Snappy),
         "lz4" | "lz4raw" => Ok(ParquetCompression::Lz4Raw),
-        "gzip" => Ok(ParquetCompression::Gzip(None)),
-        "zstd" => Ok(ParquetCompression::Zstd(None)),
+        "gzip" => {
+            let level = match opts.compression_level {
+                Some(lvl) => {
+                    let lvl_u8 = u8::try_from(lvl)
+                        .map_err(|_| format!("invalid gzip compressionLevel: {lvl}"))?;
+                    Some(
+                        GzipLevel::try_new(lvl_u8)
+                            .map_err(|e| format!("invalid gzip compressionLevel {lvl}: {e}"))?,
+                    )
+                }
+                None => None,
+            };
+            Ok(ParquetCompression::Gzip(level))
+        }
+        "zstd" => {
+            let level = match opts.compression_level {
+                Some(lvl) => Some(
+                    ZstdLevel::try_new(lvl)
+                        .map_err(|e| format!("invalid zstd compressionLevel {lvl}: {e}"))?,
+                ),
+                None => None,
+            };
+            Ok(ParquetCompression::Zstd(level))
+        }
         other => Err(format!("unsupported parquet compression: {other}")),
     }
 }
@@ -175,17 +200,34 @@ pub fn write_parquet(
 ) -> Result<(), String> {
     let compression = parse_parquet_compression(opts)?;
     let file = File::create(path).map_err(|e| format!("failed to create parquet '{path}': {e}"))?;
-    ParquetWriter::new(file)
-        .with_compression(compression)
-        .finish(df)
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    let mut writer = ParquetWriter::new(file).with_compression(compression);
+    if let Some(rgs) = opts.row_group_size {
+        if rgs == 0 {
+            return Err("rowGroupSize must be >= 1".to_string());
+        }
+        writer = writer.with_row_group_size(Some(rgs));
+    }
+    if let Some(dps) = opts.data_page_size {
+        if dps == 0 {
+            return Err("dataPageSize must be >= 1".to_string());
+        }
+        writer = writer.with_data_page_size(Some(dps));
+    }
+    writer.finish(df).map(|_| ()).map_err(|e| e.to_string())
 }
 
 pub fn sink_parquet(lf: LazyFrame, path: &str, opts: &WriteParquetOpts) -> Result<(), String> {
     let compression = parse_parquet_compression(opts)?;
+    if opts.row_group_size == Some(0) {
+        return Err("rowGroupSize must be >= 1".to_string());
+    }
+    if opts.data_page_size == Some(0) {
+        return Err("dataPageSize must be >= 1".to_string());
+    }
     let write_opts = ParquetWriteOptions {
         compression,
+        row_group_size: opts.row_group_size,
+        data_page_size: opts.data_page_size,
         ..Default::default()
     };
     let dest = SinkDestination::File {
@@ -200,19 +242,21 @@ pub fn sink_parquet(lf: LazyFrame, path: &str, opts: &WriteParquetOpts) -> Resul
 }
 
 /// Materializes a `LazyFrame` using the requested engine tag:
-/// `0` = Auto (Polars 2.0 default: streaming), `1` = Streaming, `2` = In-Memory.
+/// `0` = Auto (Polars 2.x default), `1` = Streaming, `2` = In-Memory.
 pub fn collect_lazy(lf: LazyFrame, engine_tag: u8) -> Result<DataFrame, String> {
-    match engine_tag {
-        0 => lf.collect().map_err(|e| e.to_string()),
-        1 => lf.with_streaming(true).collect().map_err(|e| e.to_string()),
-        2 => lf
-            .with_streaming(false)
-            .collect()
-            .map_err(|e| e.to_string()),
-        other => Err(format!(
-            "unsupported collect engine tag: {other} (expected 0=auto, 1=streaming, 2=in-memory)"
-        )),
-    }
+    let engine = match engine_tag {
+        0 => Engine::Auto,
+        1 => Engine::Streaming,
+        2 => Engine::InMemory,
+        other => {
+            return Err(format!(
+                "unsupported collect engine tag: {other} (expected 0=auto, 1=streaming, 2=in-memory)"
+            ));
+        }
+    };
+    lf.collect_with_engine(engine)
+        .map(|res| res.unwrap_single())
+        .map_err(|e| e.to_string())
 }
 
 pub fn concat_lazy(lfs: Vec<LazyFrame>, diagonal: bool) -> Result<LazyFrame, String> {
@@ -261,6 +305,9 @@ pub fn sql_execute_with_opts(
 ) -> Result<LazyFrame, String> {
     let prepared = crate::sql_policy::prepare_sql(query, opts)?;
     let mut ctx = SQLContext::new();
+    if opts.policy == crate::sql_policy::SqlPolicy::Restricted {
+        ctx = ctx.with_file_reads(false).with_file_writes(false);
+    }
     if let Some(lf) = self_lf {
         ctx.register("self", lf);
     }
@@ -399,5 +446,44 @@ fn any_value_to_json(val: &AnyValue<'_>) -> serde_json::Value {
             serde_json::Value::Array(items)
         }
         other => serde_json::Value::String(other.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_parquet_compression_honors_compression_level() {
+        let zstd = parse_parquet_compression(&WriteParquetOpts {
+            compression: Some("zstd".to_string()),
+            compression_level: Some(3),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            zstd,
+            ParquetCompression::Zstd(Some(ZstdLevel::try_new(3).unwrap()))
+        );
+
+        let gzip = parse_parquet_compression(&WriteParquetOpts {
+            compression: Some("gzip".to_string()),
+            compression_level: Some(6),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            gzip,
+            ParquetCompression::Gzip(Some(GzipLevel::try_new(6).unwrap()))
+        );
+
+        assert!(
+            parse_parquet_compression(&WriteParquetOpts {
+                compression: Some("gzip".to_string()),
+                compression_level: Some(99),
+                ..Default::default()
+            })
+            .is_err()
+        );
     }
 }

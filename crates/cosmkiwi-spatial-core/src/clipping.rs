@@ -120,8 +120,7 @@ fn allocate_single_line(
         return Vec::new();
     };
     let env = AABB::from_corners([rect.min().x, rect.min().y], [rect.max().x, rect.max().y]);
-    let mut candidates = index.candidates_in_envelope(env);
-    candidates.sort_unstable();
+    let candidates = index.candidates_in_envelope(env);
 
     if candidates.is_empty() {
         return if opts.include_unallocated {
@@ -246,8 +245,7 @@ pub fn allocate_lines_to_polygons(
     wkbs: &[Option<&[u8]>],
     opts: AllocateOpts,
 ) -> Result<Vec<LineAllocationRow>, String> {
-    let row_indices: Vec<usize> = (0..wkbs.len()).collect();
-    let per_row: Vec<Result<Vec<LineAllocationRow>, String>> = par::map_slice(&row_indices, |&i| {
+    let per_row: Vec<Result<Vec<LineAllocationRow>, String>> = par::map_indices(wkbs.len(), |i| {
         let Some(bytes) = wkbs[i] else {
             return Ok(Vec::new());
         };

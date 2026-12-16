@@ -8,11 +8,9 @@ description = "Pure-Rust geospatial indexing, clipping, triangulation, and netwo
 
 [features]
 default = []
-parallel = ["dep:rayon"]
+parallel = ["dep:rayon", "geo/multithreading"]
 
 [dependencies]
-earcutr = { workspace = true }
 geo = { workspace = true }
-petgraph = { workspace = true }
 rayon = { workspace = true, optional = true }
 rstar = { workspace = true }

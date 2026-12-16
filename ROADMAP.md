@@ -45,12 +45,20 @@ Hardened the FFI, SQL, and spatial foundations under concurrent and hostile work
 - **Columnar DX, Packaging & Docs (`0.2.0` / `0.2.1`):**
   - Added `df.toColumnar()`, `StringView` / `BinaryView` (with `equals(a, b)` and `byteAt(i)` for zero-string-decoding sorted-run packing), zero-scan `LazyFrame.columns` / `schema` / `schemaFields`, and `CsvOptions.allStrings` (`inferSchemaLength: 0` alias) for dirty raw CSV staging.
   - Added `NodeNext` ESM `dist/*.js` + `dist/*.d.ts` build (`bun run build:ts`) and tag-as-source-of-truth stamping in `.github/workflows/release.yml`.
-  - Added task-oriented Markdown guides (`docs/*.md`), `llms.txt` / `llms-full.txt` generation (`bun run docs:llms`), and repo-root `AGENTS.md`.
+  - Added task-oriented Markdown guides (`docs/*.md`, including **Inspecting Results** in `docs/tabular-and-sql.md`), AX-focused `llms.txt` (published to GitHub Pages and bundled inside the npm tarball) + `llms-full.txt` (`bun run docs:llms`), and repo-root `AGENTS.md`.
 
 ---
 
 ## `0.2.x` — Spatial Completeness & SQL Ergonomics (Next)
 
+- **Exploratory & AI-Native DX (Discovery Alongside Bulk Columnar Speed):**
+  - *Small-result inspection helpers* (building on existing `df.row(index)` and `df.rows(offset?, len?)`, while keeping `toColumnar()` as the bulk hot path):
+    - `df.toRows({ offset?, limit? })` — ergonomic options-object alias for materializing small/aggregated summaries (`console.table(df.toRows({ limit: 20 }))`).
+    - `df.show(limit?)`, `df.toString()`, and `Bun.inspect.custom` — Polars-style aligned ASCII table preview (shape, column names, dtypes, first `N` rows) for immediate REPL/terminal feedback.
+    - Uniform scalar access (`col.get(i)`) across numeric, boolean, string, and binary columns so generic inspection loops don't have to branch between `StringView.get(i)` and `{ data, validity }.data[i]` (pure TS wrappers, zero Rust FFI changes).
+  - *Generated interactive `help()` & structured metadata:*
+    - `help(topic?)` / `df.help(method?)` / `lf.help(method?)` (with optional `{ format: "json" }` for AI agents and tooling), generated from the same TypeScript/JSDoc source of truth as `dist/*.d.ts` and `llms.txt` to avoid doc drift.
+  - *Docs:* Expand the **"Inspecting Results"** table in `docs/tabular-and-sql.md` with `df.toRows()` / `df.show()` once shipped.
 - **Spatial Proximity, Centroids & Geometry Prep (`cosmkiwi-spatial-core`, native + `wasm32`):**
   - Zero new crate dependencies (`geo`, `rstar`, `wkb_io`), compiling cleanly to both multi-threaded native `bun:ffi` (`rayon`) and single-threaded `wasm32`:
     - `mode: "dominant"` on line-to-polygon allocation (1:1 highest-share `poly_id` per `row_idx`, plus mixed `Point` + `LineString` WKB support alongside `weights` and `clipped`).
@@ -67,7 +75,12 @@ Hardened the FFI, SQL, and spatial foundations under concurrent and hostile work
   - Add typed column-extractor shortcuts (e.g. `df.getStringView(name)`, `df.getBinaryView(name)`, and typed numeric accessors) to reduce manual casts when extracting columnar buffers.
 - **Polars 2.2 SQL Enhancements (`COPY TO`, `PIVOT`, Views/Macros):**
   - Contract tests for `COPY (...) TO`, `PIVOT`, and SQL views/macros.
-- **Additional Streaming Sinks:**
+- **Data Profiling & SQL-Backed Contracts (DX + AX):**
+  - `df.profile(opts?)` — single-pass Rust Polars aggregation returning a compact JSON `DataFrameProfile` (`nullCount`, `nullPct`, `uniqueCount`, `uniquenessRatio`, `min`, `max`, `topK`, and frequency-based Shannon entropy `entropyBits` / `entropyNorm` via `unique_counts().entropy(2.0, true)`, skipping `Binary` WKB columns by default and supporting deterministic `sampleRows` on >10M-row tables, plus advisory `suggestedRole` / `edgeHints`).
+  - `df.validate(contract)` — pure-TypeScript validator over a JSON-serializable `DataContract` (structural column rules + restricted SQL boolean predicates such as `"valid_to >= valid_from"`) compiled into a single batched `policy: "restricted"` SQL pass + `df.profile()`, returning a `ValidationReport` with failure counts and sample offending rows.
+  - `diffProfile(baseline, current, tolerances)` — pure-TypeScript drift comparison over two `DataFrameProfile` JSON snapshots (defaulting to `"warn"` severity) to catch sentinel flooding, join fan-outs, and schema/cardinality drift.
+- **Additional Streaming Sinks & Parquet Writer Options:**
+  - *(Implemented on `dev` for `0.2.2`)* `rowGroupSize?: number` and `dataPageSize?: number` on `WriteParquetOptions` (`writeParquet()` and `sinkParquet()`) plus the end-to-end `bun-polars` → R2 → `hyparquet` → `@cosmkiwi/edge-spatial-wasm` recipe in `docs/edge-wasm.md`.
   - Add `LazyFrame.sinkCsv()` and `LazyFrame.sinkNdjson()` alongside `sinkParquet()` for out-of-core high-cardinality exports.
 
 ---
@@ -81,7 +94,8 @@ Hardened the FFI, SQL, and spatial foundations under concurrent and hostile work
 - **Extended Spatial & Graph Capabilities:**
   - GeoParquet metadata / CRS preservation and polygon-to-polygon spatial joins / overlay operations.
   - Pure-Rust raster/DEM contour polygonization (`contoursFromGrid` via marching squares, native + `wasm32`, zero GDAL) converting flat elevation grids into WKB contour/inundation polygons ready for `SpatialIndex`, `simplify()`, and `triangulatePolygons()`.
-  - Local OpenStreetMap `.osm.pbf` reader (`readOsmPbf` / `scanOsmPbf` via pure-Rust `osmpbf`) producing Polars DataFrames of nodes and routable edges with WKB geometries that feed directly into `SpatialIndex` (`rstar`) and `NetworkGraph` (`petgraph`).
+  - Local OpenStreetMap `.osm.pbf` reader (`readOsmPbf` / `scanOsmPbf` via pure-Rust `osmpbf`) producing Polars DataFrames of nodes and routable edges with WKB geometries that feed directly into `SpatialIndex` (`rstar`) and `NetworkGraph` (native CSR).
+  - Tarjan's single-point-of-failure analysis (`bridges()` / `articulationPoints()`) directly over cached CSR adjacency (native + `wasm32`, zero extra dependencies) for identifying critical pipes, cables, and junctions.
   - Incremental graph mutation / dynamic edge-weight overlays without rebuilding the full CSR `.graph.bin`.
 - **Enterprise & Interop (`0.3.x+` → `1.0.0`):**
   - **Arrow C Data Interface Interop:** Zero-copy Arrow C Data Interface handoff with explicit ownership/lifetime contracts for interop with other native analytics libraries.

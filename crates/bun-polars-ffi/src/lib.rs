@@ -671,6 +671,15 @@ pub unsafe extern "C" fn bp_df_col_to_typed_array(
     out_val_len: *mut usize,
 ) -> i32 {
     abi::ffi_try(|| unsafe {
+        if out_meta_ptr.is_null()
+            || out_meta_len.is_null()
+            || out_data_ptr.is_null()
+            || out_data_len.is_null()
+            || out_val_ptr.is_null()
+            || out_val_len.is_null()
+        {
+            return Err("null output pointer passed to bp_df_col_to_typed_array".to_string());
+        }
         let col_name = abi::read_str(name_ptr, name_len)?;
         let opts: export::ToTypedArrayOpts = abi::read_optional_json(opts_ptr, opts_len)?;
         let exported = registry::with_df(df_handle, |df| {
@@ -708,6 +717,17 @@ pub unsafe extern "C" fn bp_df_col_to_binary_buffers(
     out_val_len: *mut usize,
 ) -> i32 {
     abi::ffi_try(|| unsafe {
+        if out_meta_ptr.is_null()
+            || out_meta_len.is_null()
+            || out_offsets_ptr.is_null()
+            || out_offsets_len.is_null()
+            || out_data_ptr.is_null()
+            || out_data_len.is_null()
+            || out_val_ptr.is_null()
+            || out_val_len.is_null()
+        {
+            return Err("null output pointer passed to bp_df_col_to_binary_buffers".to_string());
+        }
         let col_name = abi::read_str(name_ptr, name_len)?;
         let exported =
             registry::with_df(df_handle, |df| export::export_binary_buffers(df, col_name))?;
@@ -900,18 +920,35 @@ pub unsafe extern "C" fn bp_df_triangulate_polygons(
     out_offsets_len: *mut usize,
 ) -> i32 {
     abi::ffi_try(|| unsafe {
+        if out_verts_ptr.is_null()
+            || out_verts_len.is_null()
+            || out_indices_ptr.is_null()
+            || out_indices_len.is_null()
+            || out_offsets_ptr.is_null()
+            || out_offsets_len.is_null()
+        {
+            return Err("null output pointer passed to bp_df_triangulate_polygons".to_string());
+        }
         let geom_col = abi::read_str(geom_col_ptr, geom_col_len)?;
         let res = registry::with_df(df_handle, |df| {
             spatial_bridge::df_triangulate_polygons(df, geom_col)
         })?;
 
-        let verts_bytes: Vec<u8> = res.vertices.iter().flat_map(|v| v.to_ne_bytes()).collect();
-        let idx_bytes: Vec<u8> = res.indices.iter().flat_map(|v| v.to_ne_bytes()).collect();
-        let off_bytes: Vec<u8> = res
-            .feature_offsets
-            .iter()
-            .flat_map(|v| v.to_ne_bytes())
-            .collect();
+        let verts_bytes = std::slice::from_raw_parts(
+            res.vertices.as_ptr() as *const u8,
+            res.vertices.len() * std::mem::size_of::<f64>(),
+        )
+        .to_vec();
+        let idx_bytes = std::slice::from_raw_parts(
+            res.indices.as_ptr() as *const u8,
+            res.indices.len() * std::mem::size_of::<u32>(),
+        )
+        .to_vec();
+        let off_bytes = std::slice::from_raw_parts(
+            res.feature_offsets.as_ptr() as *const u8,
+            res.feature_offsets.len() * std::mem::size_of::<u32>(),
+        )
+        .to_vec();
 
         abi::write_owned_bytes(verts_bytes, out_verts_ptr, out_verts_len)?;
         abi::write_owned_bytes(idx_bytes, out_indices_ptr, out_indices_len)?;

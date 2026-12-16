@@ -113,15 +113,22 @@ fn param_to_expr(val: &SqlParamValue) -> Result<Expr, String> {
             if !f.is_finite() {
                 return Err(format!("SQL bind parameter float must be finite, got {f}"));
             }
+            let format_float = |v: f64| -> String {
+                let mut s = v.to_string();
+                if !s.contains('.') && !s.contains('e') && !s.contains('E') {
+                    s.push_str(".0");
+                }
+                s
+            };
             if f.is_sign_negative() && *f != 0.0 {
                 Ok(Expr::UnaryOp {
                     op: UnaryOperator::Minus,
                     expr: Box::new(Expr::Value(
-                        Value::Number(f.abs().to_string(), false).into(),
+                        Value::Number(format_float(f.abs()), false).into(),
                     )),
                 })
             } else {
-                Ok(Expr::Value(Value::Number(f.to_string(), false).into()))
+                Ok(Expr::Value(Value::Number(format_float(*f), false).into()))
             }
         }
         SqlParamValue::String(s) => Ok(Expr::Value(Value::SingleQuotedString(s.clone()).into())),
@@ -178,7 +185,16 @@ impl VisitorMut for SqlPolicyVisitor<'_> {
                 TableFactor::Table {
                     name, args: None, ..
                 } => {
-                    // Reject direct table references that somehow resemble blocked file functions.
+                    // Reject single-quoted file paths in FROM (e.g., `SELECT * FROM 'secret.parquet'`).
+                    if name.0.iter().any(|part| {
+                        part.as_ident()
+                            .is_some_and(|id| id.quote_style == Some('\''))
+                    }) {
+                        return ControlFlow::Break(format!(
+                            "SQL policy 'restricted' blocked quoted file path table reference '{name}'"
+                        ));
+                    }
+                    // Reject direct table references that resemble blocked file functions.
                     let lower = name.to_string().to_ascii_lowercase();
                     if BLOCKED_FILE_FUNCTIONS.contains(&lower.as_str()) {
                         return ControlFlow::Break(format!(
@@ -242,13 +258,9 @@ impl VisitorMut for SqlPolicyVisitor<'_> {
 }
 
 fn may_contain_portable_cast_alias(query: &str) -> bool {
-    let upper = query.to_ascii_uppercase();
-    upper.contains("UINT8")
-        || upper.contains("UINT16")
-        || upper.contains("UINT32")
-        || upper.contains("UINT64")
-        || upper.contains("STRING")
-        || upper.contains("TEXT")
+    // Polars SQL natively handles UINT16/UINT32/UINT64/STRING/TEXT, but maps UINT8 -> UInt64
+    // (Postgres pguint 8-byte convention). Only UINT8 needs trusted-mode AST canonicalization.
+    query.to_ascii_uppercase().contains("UINT8")
 }
 
 /// Validates and normalizes `query` according to `opts` before passing it to Polars `SQLContext`.
@@ -323,6 +335,7 @@ mod tests {
         };
 
         let blocked_cases = [
+            "SELECT * FROM 'secret.parquet'",
             "SELECT * FROM read_parquet('secret.parquet')",
             "SELECT * FROM read_csv('/etc/passwd')",
             "SELECT * FROM read_ndjson('data.ndjson')",
@@ -394,12 +407,23 @@ mod tests {
 
         let mut map = HashMap::new();
         map.insert("min_len".to_string(), SqlParamValue::Float(12.5));
+        map.insert("divisor".to_string(), SqlParamValue::Float(2.0));
+        map.insert("neg_whole".to_string(), SqlParamValue::Float(-3.0));
         let named = SqlOptions {
             policy: SqlPolicy::Restricted,
             params: Some(SqlParams::Named(map)),
         };
-        let out2 = prepare_sql("SELECT * FROM self WHERE length_m >= $min_len", &named).unwrap();
+        let out2 = prepare_sql(
+            "SELECT 1 / $divisor, $neg_whole FROM self WHERE length_m >= $min_len",
+            &named,
+        )
+        .unwrap();
         assert!(out2.contains("12.5"));
+        assert!(out2.contains("1 / 2.0"), "whole float lost decimal: {out2}");
+        assert!(
+            out2.contains("-3.0"),
+            "negative whole float lost decimal: {out2}"
+        );
     }
 
     #[test]
@@ -419,21 +443,21 @@ mod tests {
 
         // False-positive substring matches inside string literals, comments, quoted identifiers,
         // and mixed-case SQL fall through to the exact AST rewriter and preserve semantics safely.
-        let in_literal = "SELECT 'UINT32 and STRING' AS note FROM self";
+        let in_literal = "SELECT 'UINT8 and STRING' AS note FROM self";
         let out_lit = prepare_sql(in_literal, &opts).unwrap();
-        assert!(out_lit.contains("'UINT32 and STRING'"));
+        assert!(out_lit.contains("'UINT8 and STRING'"));
 
-        let in_comment = "SELECT id /* UINT64 */ FROM self";
+        let in_comment = "SELECT id /* UINT8 */ FROM self";
         let out_cmt = prepare_sql(in_comment, &opts).unwrap();
         assert!(out_cmt.contains("SELECT id FROM self"));
 
-        let in_ident = r#"SELECT "STRING" FROM self"#;
+        let in_ident = r#"SELECT "UINT8" FROM self"#;
         let out_ident = prepare_sql(in_ident, &opts).unwrap();
-        assert!(out_ident.contains("\"STRING\""));
+        assert!(out_ident.contains("\"UINT8\""));
 
-        let mixed = "SELECT cast(a as uInT32), CAST(b AS tExT) FROM self";
+        let mixed = "SELECT cast(a as uInT8), CAST(b AS tExT) FROM self";
         let out_mixed = prepare_sql(mixed, &opts).unwrap();
-        assert!(out_mixed.contains("UINTEGER"));
+        assert!(out_mixed.contains("UTINYINT"));
         assert!(out_mixed.contains("VARCHAR"));
     }
 }

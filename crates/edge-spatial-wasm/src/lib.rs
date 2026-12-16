@@ -179,6 +179,32 @@ impl WasmNetworkGraph {
         serde_json::to_string(&payload).map_err(|e| to_js_err(e.to_string()))
     }
 
+    /// Runs live upstream/downstream/both tracing and returns a flat `Uint32Array` of reachable
+    /// edge indices (zero JSON serialization overhead — ideal for sparse subgraphs in Edge Workers).
+    #[wasm_bindgen(js_name = traceReachableEdgeIds)]
+    pub fn trace_reachable_edge_ids(
+        &self,
+        seeds: &[u32],
+        direction: &str,
+        max_distance_meters: Option<f64>,
+        max_hops: Option<u32>,
+    ) -> Result<Vec<u32>, JsValue> {
+        let dir = TraceDirection::parse(direction).map_err(to_js_err)?;
+        Ok(self.inner.trace_reachable_edge_ids(&TraceOpts {
+            seeds: seeds.to_vec(),
+            direction: dir,
+            max_distance_m: max_distance_meters,
+            max_hops,
+        }))
+    }
+
+    /// Computes connected components and returns a flat `Uint32Array` of per-edge component IDs
+    /// (zero JSON serialization overhead).
+    #[wasm_bindgen(js_name = connectedComponentIds)]
+    pub fn connected_component_ids(&self) -> Vec<u32> {
+        self.inner.connected_components().component_id
+    }
+
     /// Computes connected components and returns JSON `{ componentId, componentSize, isIsolated }`.
     #[wasm_bindgen(js_name = connectedComponentsJson)]
     pub fn connected_components_json(&self) -> Result<String, JsValue> {

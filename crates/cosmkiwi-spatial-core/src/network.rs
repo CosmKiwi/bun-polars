@@ -1,19 +1,59 @@
-//! Network & flow connectivity engine (`petgraph` + CSR binary `.graph.bin` serialization).
+//! Network & flow connectivity engine (cached CSR adjacency + `.graph.bin` binary serialization).
 
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, VecDeque};
+use std::ops::ControlFlow;
+use std::sync::OnceLock;
 
 use geo::{Coord, Distance, Euclidean, Geometry, Haversine, Point};
-use petgraph::algo::astar;
-use petgraph::graph::{DiGraph, NodeIndex};
-use petgraph::unionfind::UnionFind;
 use rstar::{AABB, RTree, RTreeObject};
 
 use crate::length::{CrsMode, geometry_length};
 use crate::wkb_io::parse_wkb;
 
+/// Compact iterative path-compressed Union-Find (disjoint-set union).
+struct UnionFind {
+    parent: Vec<usize>,
+    rank: Vec<u8>,
+}
+
+impl UnionFind {
+    fn new(n: usize) -> Self {
+        Self {
+            parent: (0..n).collect(),
+            rank: vec![0; n],
+        }
+    }
+
+    fn find(&mut self, mut x: usize) -> usize {
+        while self.parent[x] != x {
+            self.parent[x] = self.parent[self.parent[x]];
+            x = self.parent[x];
+        }
+        x
+    }
+
+    fn union(&mut self, a: usize, b: usize) {
+        let ra = self.find(a);
+        let rb = self.find(b);
+        if ra == rb {
+            return;
+        }
+        match self.rank[ra].cmp(&self.rank[rb]) {
+            Ordering::Less => self.parent[ra] = rb,
+            Ordering::Greater => self.parent[rb] = ra,
+            Ordering::Equal => {
+                self.parent[rb] = ra;
+                self.rank[ra] += 1;
+            }
+        }
+    }
+}
+
 const CSR_MAGIC: &[u8; 4] = b"CKGR";
 const CSR_VERSION: u16 = 1;
+const CSR_FLAG_DIRECTED: u16 = 1 << 0;
+const CSR_FLAG_EDGE_IDS: u16 = 1 << 1;
 
 #[derive(Debug, Clone, Copy)]
 pub struct EdgeRecord {
@@ -112,12 +152,21 @@ impl RTreeObject for SnapNode {
     }
 }
 
+#[derive(Debug, Clone)]
+struct CachedCsrAdjacency {
+    fwd_row_ptr: Vec<usize>,
+    fwd_edges: Vec<(usize, usize, f64)>, // (to_node, edge_idx, length_m)
+    rev_row_ptr: Vec<usize>,
+    rev_edges: Vec<(usize, usize, f64)>, // (from_node, edge_idx, length_m)
+}
+
 /// Topological or spatially-snapped directed/undirected network graph.
 #[derive(Debug, Clone)]
 pub struct NetworkGraph {
     pub directed: bool,
     pub num_nodes: u32,
     pub edges: Vec<EdgeRecord>,
+    cached_adj: OnceLock<CachedCsrAdjacency>,
 }
 
 impl NetworkGraph {
@@ -160,6 +209,7 @@ impl NetworkGraph {
             directed,
             num_nodes: if has_any { max_node + 1 } else { 0 },
             edges,
+            cached_adj: OnceLock::new(),
         })
     }
 
@@ -189,37 +239,50 @@ impl NetworkGraph {
         let mut next_node_id = 0u32;
         let mut edges = Vec::with_capacity(wkbs.len());
 
-        let mut get_or_insert_node = |c: Coord<f64>| -> u32 {
+        let mut get_or_insert_node = |c: Coord<f64>, next_node_id: &mut u32| -> u32 {
             let env = AABB::from_corners(
                 [c.x - search_radius, c.y - search_radius],
                 [c.x + search_radius, c.y + search_radius],
             );
             let mut best: Option<(u32, f64)> = None;
-            for cand in tree.locate_in_envelope_intersecting(&env) {
+            let _ = tree.locate_in_envelope_intersecting_int(env, |cand| {
                 let d = match crs {
                     CrsMode::Projected => {
-                        Euclidean::distance(Point::from(c), Point::from(cand.coord))
+                        Euclidean.distance(Point::from(c), Point::from(cand.coord))
                     }
                     CrsMode::Geographic => {
-                        Haversine::distance(Point::from(c), Point::from(cand.coord))
+                        Haversine.distance(Point::from(c), Point::from(cand.coord))
                     }
                 };
                 if d <= tol_m && best.is_none_or(|(_, bd)| d < bd) {
                     best = Some((cand.id, d));
                 }
-            }
+                ControlFlow::<()>::Continue(())
+            });
             if let Some((id, _)) = best {
                 id
             } else {
-                let id = next_node_id;
-                next_node_id += 1;
+                let id = *next_node_id;
+                *next_node_id += 1;
                 tree.insert(SnapNode { id, coord: c });
                 id
             }
         };
 
+        let push_disabled_placeholder = |edges: &mut Vec<EdgeRecord>, next_node_id: &mut u32| {
+            let id = *next_node_id;
+            *next_node_id += 1;
+            edges.push(EdgeRecord {
+                from: id,
+                to: id,
+                length_m: 0.0,
+                is_open: false,
+            });
+        };
+
         for (i, opt_wkb) in wkbs.iter().enumerate() {
             let Some(bytes) = opt_wkb else {
+                push_disabled_placeholder(&mut edges, &mut next_node_id);
                 continue;
             };
             let geom = parse_wkb(bytes)?;
@@ -235,10 +298,11 @@ impl NetworkGraph {
                 _ => None,
             };
             let Some((start, end)) = endpoints else {
+                push_disabled_placeholder(&mut edges, &mut next_node_id);
                 continue;
             };
-            let from = get_or_insert_node(start);
-            let to = get_or_insert_node(end);
+            let from = get_or_insert_node(start, &mut next_node_id);
+            let to = get_or_insert_node(end, &mut next_node_id);
             let length_m = geometry_length(&geom, crs);
             edges.push(EdgeRecord {
                 from,
@@ -252,13 +316,14 @@ impl NetworkGraph {
             directed,
             num_nodes: next_node_id,
             edges,
+            cached_adj: OnceLock::new(),
         })
     }
 
     /// Computes weakly connected components across open edges via Union-Find.
     /// Returns per-edge `(component_id, component_size, is_isolated)`.
     pub fn connected_components(&self) -> ComponentsResult {
-        let mut uf = UnionFind::<usize>::new(self.num_nodes as usize);
+        let mut uf = UnionFind::new(self.num_nodes as usize);
         for e in &self.edges {
             if e.is_open {
                 uf.union(e.from as usize, e.to as usize);
@@ -267,8 +332,10 @@ impl NetworkGraph {
 
         let mut comp_counts = std::collections::HashMap::<usize, u32>::new();
         for e in &self.edges {
-            let root = uf.find(e.from as usize);
-            *comp_counts.entry(root).or_insert(0) += 1;
+            if e.is_open {
+                let root = uf.find(e.from as usize);
+                *comp_counts.entry(root).or_insert(0) += 1;
+            }
         }
 
         // Remap roots to dense 0..K component IDs for clean deterministic output.
@@ -280,6 +347,14 @@ impl NetworkGraph {
         let mut is_isolated = Vec::with_capacity(self.edges.len());
 
         for e in &self.edges {
+            if !e.is_open {
+                let cid = next_id;
+                next_id += 1;
+                component_id.push(cid);
+                component_size.push(0);
+                is_isolated.push(true);
+                continue;
+            }
             let root = uf.find(e.from as usize);
             let cid = *root_to_id.entry(root).or_insert_with(|| {
                 let id = next_id;
@@ -299,33 +374,63 @@ impl NetworkGraph {
         }
     }
 
+    fn adjacency(&self) -> &CachedCsrAdjacency {
+        self.cached_adj.get_or_init(|| {
+            let n_nodes = self.num_nodes as usize;
+            let mut fwd_counts = vec![0usize; n_nodes];
+            let mut rev_counts = vec![0usize; n_nodes];
+            let mut open_count = 0usize;
+            for e in &self.edges {
+                if e.is_open {
+                    fwd_counts[e.from as usize] += 1;
+                    rev_counts[e.to as usize] += 1;
+                    open_count += 1;
+                }
+            }
+            let mut fwd_row_ptr = vec![0usize; n_nodes + 1];
+            let mut rev_row_ptr = vec![0usize; n_nodes + 1];
+            for i in 0..n_nodes {
+                fwd_row_ptr[i + 1] = fwd_row_ptr[i] + fwd_counts[i];
+                rev_row_ptr[i + 1] = rev_row_ptr[i] + rev_counts[i];
+            }
+            let mut fwd_cursor = fwd_row_ptr[..n_nodes].to_vec();
+            let mut rev_cursor = rev_row_ptr[..n_nodes].to_vec();
+            let mut fwd_edges = vec![(0usize, 0usize, 0.0f64); open_count];
+            let mut rev_edges = vec![(0usize, 0usize, 0.0f64); open_count];
+            for (ei, e) in self.edges.iter().enumerate() {
+                if !e.is_open {
+                    continue;
+                }
+                let u = e.from as usize;
+                let v = e.to as usize;
+                let fs = fwd_cursor[u];
+                fwd_cursor[u] += 1;
+                fwd_edges[fs] = (v, ei, e.length_m);
+
+                let rs = rev_cursor[v];
+                rev_cursor[v] += 1;
+                rev_edges[rs] = (u, ei, e.length_m);
+            }
+            CachedCsrAdjacency {
+                fwd_row_ptr,
+                fwd_edges,
+                rev_row_ptr,
+                rev_edges,
+            }
+        })
+    }
+
     /// Runs upstream/downstream/both Dijkstra traversal from `opts.seeds` respecting
     /// `is_open`, `max_distance_m`, and `max_hops`. Returns per-edge reachability metrics.
     pub fn trace(&self, opts: &TraceOpts) -> TraceResult {
         let n_nodes = self.num_nodes as usize;
-        let mut adj: Vec<Vec<(usize, usize, f64)>> = vec![Vec::new(); n_nodes];
+        let adj = self.adjacency();
 
         let dir = if self.directed {
             opts.direction
         } else {
             TraceDirection::Both
         };
-
-        for (edge_idx, e) in self.edges.iter().enumerate() {
-            if !e.is_open {
-                continue;
-            }
-            let u = e.from as usize;
-            let v = e.to as usize;
-            match dir {
-                TraceDirection::Downstream => adj[u].push((v, edge_idx, e.length_m)),
-                TraceDirection::Upstream => adj[v].push((u, edge_idx, e.length_m)),
-                TraceDirection::Both => {
-                    adj[u].push((v, edge_idx, e.length_m));
-                    adj[v].push((u, edge_idx, e.length_m));
-                }
-            }
-        }
 
         #[derive(Clone, Copy)]
         struct State {
@@ -354,14 +459,12 @@ impl NetworkGraph {
         }
 
         let mut best_dist = vec![f64::INFINITY; n_nodes];
-        let mut best_hops = vec![u32::MAX; n_nodes];
         let mut heap = BinaryHeap::new();
 
         for &seed in &opts.seeds {
             let s = seed as usize;
             if s < n_nodes {
                 best_dist[s] = 0.0;
-                best_hops[s] = 0;
                 heap.push(State {
                     dist: 0.0,
                     hops: 0,
@@ -381,11 +484,12 @@ impl NetworkGraph {
             if opts.max_hops.is_some_and(|mh| hops >= mh) {
                 continue;
             }
-            for &(next, edge_idx, w) in &adj[node] {
+
+            let mut visit = |next: usize, edge_idx: usize, w: f64| {
                 let nd = dist + w;
                 let nh = hops + 1;
                 if opts.max_distance_m.is_some_and(|md| nd > md) {
-                    continue;
+                    return;
                 }
                 if !edge_reachable[edge_idx] || nd < edge_dist[edge_idx] {
                     edge_reachable[edge_idx] = true;
@@ -394,12 +498,26 @@ impl NetworkGraph {
                 }
                 if nd < best_dist[next] {
                     best_dist[next] = nd;
-                    best_hops[next] = nh;
                     heap.push(State {
                         dist: nd,
                         hops: nh,
                         node: next,
                     });
+                }
+            };
+
+            if matches!(dir, TraceDirection::Downstream | TraceDirection::Both) {
+                for &(next, edge_idx, w) in
+                    &adj.fwd_edges[adj.fwd_row_ptr[node]..adj.fwd_row_ptr[node + 1]]
+                {
+                    visit(next, edge_idx, w);
+                }
+            }
+            if matches!(dir, TraceDirection::Upstream | TraceDirection::Both) {
+                for &(next, edge_idx, w) in
+                    &adj.rev_edges[adj.rev_row_ptr[node]..adj.rev_row_ptr[node + 1]]
+                {
+                    visit(next, edge_idx, w);
                 }
             }
         }
@@ -409,6 +527,16 @@ impl NetworkGraph {
             hop_count: edge_hops,
             network_distance_m: edge_dist,
         }
+    }
+
+    /// Sparse variant of `trace()` returning only the sorted `u32` indices of reachable edges.
+    pub fn trace_reachable_edge_ids(&self, opts: &TraceOpts) -> Vec<u32> {
+        let tr = self.trace(opts);
+        tr.is_reachable
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &r)| r.then_some(i as u32))
+            .collect()
     }
 
     /// Accumulates per-edge demand downstream in topological order (from extremities to outfalls).
@@ -494,14 +622,15 @@ impl NetworkGraph {
         })
     }
 
-    /// Computes least-cost path between `from_node` and `to_node` over open edges using `petgraph::algo::astar`.
+    /// Computes least-cost path between `from_node` and `to_node` over open edges using cached CSR Dijkstra.
     pub fn shortest_path(&self, from_node: u32, to_node: u32) -> Option<ShortestPathResult> {
         self.shortest_path_with_costs(from_node, to_node, None)
             .ok()
             .flatten()
     }
 
-    /// Computes least-cost path using optional per-edge custom costs (falling back to `length_m`).
+    /// Computes least-cost path using optional per-edge custom costs (falling back to `length_m`)
+    /// directly over the cached CSR adjacency without allocating a temporary graph.
     pub fn shortest_path_with_costs(
         &self,
         from_node: u32,
@@ -520,41 +649,109 @@ impl NetworkGraph {
         if from_node >= self.num_nodes || to_node >= self.num_nodes {
             return Ok(None);
         }
-        let mut g =
-            DiGraph::<u32, (usize, f64)>::with_capacity(self.num_nodes as usize, self.edges.len());
-        let nodes: Vec<NodeIndex> = (0..self.num_nodes).map(|id| g.add_node(id)).collect();
+        if from_node == to_node {
+            return Ok(Some(ShortestPathResult {
+                node_ids: vec![from_node],
+                edge_indices: Vec::new(),
+                total_cost: 0.0,
+            }));
+        }
 
-        for (ei, e) in self.edges.iter().enumerate() {
-            if !e.is_open {
+        #[derive(Clone, Copy)]
+        struct State {
+            cost: f64,
+            node: usize,
+        }
+        impl PartialEq for State {
+            fn eq(&self, other: &Self) -> bool {
+                self.cost == other.cost && self.node == other.node
+            }
+        }
+        impl Eq for State {}
+        impl PartialOrd for State {
+            fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+                Some(self.cmp(other))
+            }
+        }
+        impl Ord for State {
+            fn cmp(&self, other: &Self) -> Ordering {
+                other
+                    .cost
+                    .total_cmp(&self.cost)
+                    .then_with(|| other.node.cmp(&self.node))
+            }
+        }
+
+        let n_nodes = self.num_nodes as usize;
+        let start = from_node as usize;
+        let goal = to_node as usize;
+        let adj = self.adjacency();
+
+        let mut dist = vec![f64::INFINITY; n_nodes];
+        let mut prev = vec![(u32::MAX, u32::MAX); n_nodes]; // (prev_node, prev_edge_idx)
+        let mut heap = BinaryHeap::new();
+
+        dist[start] = 0.0;
+        heap.push(State {
+            cost: 0.0,
+            node: start,
+        });
+
+        while let Some(State { cost, node }) = heap.pop() {
+            if node == goal {
+                let mut node_ids = Vec::new();
+                let mut edge_indices = Vec::new();
+                let mut cur = goal;
+                node_ids.push(cur as u32);
+                while cur != start {
+                    let (p_node, p_edge) = prev[cur];
+                    edge_indices.push(p_edge);
+                    cur = p_node as usize;
+                    node_ids.push(cur as u32);
+                }
+                node_ids.reverse();
+                edge_indices.reverse();
+                return Ok(Some(ShortestPathResult {
+                    node_ids,
+                    edge_indices,
+                    total_cost: cost,
+                }));
+            }
+            if cost > dist[node] {
                 continue;
             }
-            let weight = custom_costs.map_or(e.length_m, |c| c[ei].max(0.0));
-            g.add_edge(nodes[e.from as usize], nodes[e.to as usize], (ei, weight));
+
+            let mut relax = |next: usize, edge_idx: usize, default_w: f64| {
+                let w = custom_costs.map_or(default_w, |c| c[edge_idx].max(0.0));
+                if !w.is_finite() {
+                    return;
+                }
+                let nc = cost + w;
+                if nc < dist[next] {
+                    dist[next] = nc;
+                    prev[next] = (node as u32, edge_idx as u32);
+                    heap.push(State {
+                        cost: nc,
+                        node: next,
+                    });
+                }
+            };
+
+            for &(next, edge_idx, default_w) in
+                &adj.fwd_edges[adj.fwd_row_ptr[node]..adj.fwd_row_ptr[node + 1]]
+            {
+                relax(next, edge_idx, default_w);
+            }
             if !self.directed {
-                g.add_edge(nodes[e.to as usize], nodes[e.from as usize], (ei, weight));
+                for &(next, edge_idx, default_w) in
+                    &adj.rev_edges[adj.rev_row_ptr[node]..adj.rev_row_ptr[node + 1]]
+                {
+                    relax(next, edge_idx, default_w);
+                }
             }
         }
 
-        let start = nodes[from_node as usize];
-        let goal = nodes[to_node as usize];
-        let Some((total_cost, path)) = astar(&g, start, |n| n == goal, |e| e.weight().1, |_| 0.0)
-        else {
-            return Ok(None);
-        };
-
-        let node_ids: Vec<u32> = path.iter().map(|&n| g[n]).collect();
-        let mut edge_indices = Vec::with_capacity(path.len().saturating_sub(1));
-        for pair in path.windows(2) {
-            if let Some(edge_ref) = g.edges_connecting(pair[0], pair[1]).next() {
-                edge_indices.push(edge_ref.weight().0 as u32);
-            }
-        }
-
-        Ok(Some(ShortestPathResult {
-            node_ids,
-            edge_indices,
-            total_cost,
-        }))
+        Ok(None)
     }
 
     /// Serializes the network graph into a compact binary CSR `.graph.bin` artifact
@@ -577,20 +774,22 @@ impl NetworkGraph {
         let mut col_idx = vec![0u32; n_edges];
         let mut edge_len = vec![0.0f64; n_edges];
         let mut edge_open = vec![0u8; n_edges];
+        let mut orig_edge_idx = vec![0u32; n_edges];
 
-        for e in &self.edges {
+        for (ei, e) in self.edges.iter().enumerate() {
             let slot = cursor[e.from as usize] as usize;
             cursor[e.from as usize] += 1;
             col_idx[slot] = e.to;
             edge_len[slot] = e.length_m;
             edge_open[slot] = u8::from(e.is_open);
+            orig_edge_idx[slot] = ei as u32;
         }
 
-        let total_size = 4 + 2 + 2 + 4 + 4 + (n_nodes + 1) * 4 + n_edges * (4 + 8 + 1);
+        let total_size = 16 + (n_nodes + 1) * 4 + n_edges * (4 + 8 + 1 + 4);
         let mut buf = Vec::with_capacity(total_size);
         buf.extend_from_slice(CSR_MAGIC);
         buf.extend_from_slice(&CSR_VERSION.to_le_bytes());
-        let flags: u16 = u16::from(self.directed);
+        let flags: u16 = (if self.directed { CSR_FLAG_DIRECTED } else { 0 }) | CSR_FLAG_EDGE_IDS;
         buf.extend_from_slice(&flags.to_le_bytes());
         buf.extend_from_slice(&self.num_nodes.to_le_bytes());
         buf.extend_from_slice(&(n_edges as u32).to_le_bytes());
@@ -605,6 +804,9 @@ impl NetworkGraph {
             buf.extend_from_slice(&len.to_le_bytes());
         }
         buf.extend_from_slice(&edge_open);
+        for &ei in &orig_edge_idx {
+            buf.extend_from_slice(&ei.to_le_bytes());
+        }
         buf
     }
 
@@ -621,7 +823,8 @@ impl NetworkGraph {
             return Err(format!("unsupported CSR version: {version}"));
         }
         let flags = u16::from_le_bytes(bytes[6..8].try_into().unwrap());
-        let directed = (flags & 1) != 0;
+        let directed = (flags & CSR_FLAG_DIRECTED) != 0;
+        let has_edge_ids = (flags & CSR_FLAG_EDGE_IDS) != 0;
         let num_nodes = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
         let num_edges = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
 
@@ -630,8 +833,13 @@ impl NetworkGraph {
             .checked_add(1)
             .and_then(|v| v.checked_mul(4))
             .ok_or_else(|| "CSR num_nodes overflow".to_string())?;
+        let per_edge_bytes = if has_edge_ids {
+            4 + 8 + 1 + 4
+        } else {
+            4 + 8 + 1
+        };
         let edge_bytes = num_edges
-            .checked_mul(4 + 8 + 1)
+            .checked_mul(per_edge_bytes)
             .ok_or_else(|| "CSR num_edges overflow".to_string())?;
         let expected_len = 16usize
             .checked_add(row_ptr_bytes)
@@ -675,28 +883,74 @@ impl NetworkGraph {
             pos += 8;
         }
         let edge_open = &bytes[pos..pos + num_edges];
+        pos += num_edges;
 
-        let mut edges = Vec::with_capacity(num_edges);
-        for u in 0..n_nodes {
-            let start = row_ptr[u] as usize;
-            let end = row_ptr[u + 1] as usize;
-            if end < start || end > num_edges {
-                return Err("corrupt CSR row_ptr".to_string());
+        let edges = if has_edge_ids {
+            let mut orig_edge_idx = Vec::with_capacity(num_edges);
+            let mut seen = vec![false; num_edges];
+            for _ in 0..num_edges {
+                let ei = u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
+                if ei >= num_edges || seen[ei] {
+                    return Err(format!(
+                        "corrupt CSR orig_edge_idx {ei} (out of bounds or duplicate for {num_edges} edges)"
+                    ));
+                }
+                seen[ei] = true;
+                orig_edge_idx.push(ei);
+                pos += 4;
             }
-            for slot in start..end {
-                edges.push(EdgeRecord {
-                    from: u as u32,
-                    to: col_idx[slot],
-                    length_m: edge_len[slot],
-                    is_open: edge_open[slot] != 0,
-                });
+
+            let mut restored = vec![
+                EdgeRecord {
+                    from: 0,
+                    to: 0,
+                    length_m: 0.0,
+                    is_open: false,
+                };
+                num_edges
+            ];
+            for u in 0..n_nodes {
+                let start = row_ptr[u] as usize;
+                let end = row_ptr[u + 1] as usize;
+                if end < start || end > num_edges {
+                    return Err("corrupt CSR row_ptr".to_string());
+                }
+                for slot in start..end {
+                    let orig = orig_edge_idx[slot];
+                    restored[orig] = EdgeRecord {
+                        from: u as u32,
+                        to: col_idx[slot],
+                        length_m: edge_len[slot],
+                        is_open: edge_open[slot] != 0,
+                    };
+                }
             }
-        }
+            restored
+        } else {
+            let mut restored = Vec::with_capacity(num_edges);
+            for u in 0..n_nodes {
+                let start = row_ptr[u] as usize;
+                let end = row_ptr[u + 1] as usize;
+                if end < start || end > num_edges {
+                    return Err("corrupt CSR row_ptr".to_string());
+                }
+                for slot in start..end {
+                    restored.push(EdgeRecord {
+                        from: u as u32,
+                        to: col_idx[slot],
+                        length_m: edge_len[slot],
+                        is_open: edge_open[slot] != 0,
+                    });
+                }
+            }
+            restored
+        };
 
         Ok(Self {
             directed,
             num_nodes,
             edges,
+            cached_adj: OnceLock::new(),
         })
     }
 }
@@ -841,5 +1095,95 @@ mod tests {
             mutated[idx] ^= ((state >> 32) & 0xFF) as u8;
             let _ = NetworkGraph::from_csr_bytes(&mutated);
         }
+    }
+
+    #[test]
+    fn csr_roundtrip_preserves_original_edge_order() {
+        // Unsorted `from` nodes: edge 0 is 2->3, edge 1 is 0->1, edge 2 is 1->2
+        let net = NetworkGraph::from_edges(
+            &[2, 0, 1],
+            &[3, 1, 2],
+            &[30.0, 10.0, 20.0],
+            Some(&[true, true, true]),
+            true,
+        )
+        .unwrap();
+
+        let csr = net.to_csr_bytes();
+        let restored = NetworkGraph::from_csr_bytes(&csr).unwrap();
+
+        assert_eq!(restored.edges.len(), 3);
+        assert_eq!(restored.edges[0].from, 2);
+        assert_eq!(restored.edges[0].to, 3);
+        assert_eq!(restored.edges[1].from, 0);
+        assert_eq!(restored.edges[1].to, 1);
+        assert_eq!(restored.edges[2].from, 1);
+        assert_eq!(restored.edges[2].to, 2);
+
+        let sp = restored.shortest_path(0, 3).unwrap();
+        assert_eq!(sp.edge_indices, vec![1, 2, 0]);
+    }
+
+    #[test]
+    fn from_wkb_preserves_row_alignment_with_nulls_and_points() {
+        let l1 = encode_wkb(&Geometry::LineString(LineString::from(vec![
+            (0.0, 0.0),
+            (10.0, 0.0),
+        ])));
+        let pt = encode_wkb(&Geometry::Point(Point::new(5.0, 5.0)));
+        let l2 = encode_wkb(&Geometry::LineString(LineString::from(vec![
+            (10.0, 0.0),
+            (20.0, 0.0),
+        ])));
+
+        let net = NetworkGraph::from_wkb_snapped(
+            &[
+                None,
+                Some(l1.as_slice()),
+                Some(pt.as_slice()),
+                Some(l2.as_slice()),
+            ],
+            0.5,
+            CrsMode::Projected,
+            None,
+            true,
+        )
+        .unwrap();
+
+        assert_eq!(net.edges.len(), 4);
+        assert!(!net.edges[0].is_open);
+        assert!(net.edges[1].is_open);
+        assert!(!net.edges[2].is_open);
+        assert!(net.edges[3].is_open);
+
+        // accumulate_flow must succeed with 4-element demand matching original row count
+        let flow = net
+            .accumulate_flow(&[0.0, 5.0, 0.0, 3.0], CycleHandling::Error)
+            .unwrap();
+        assert_eq!(flow.cumulative_demand, vec![0.0, 5.0, 0.0, 8.0]);
+    }
+
+    #[test]
+    fn connected_components_excludes_closed_edges_from_open_component_size() {
+        // Edge 0 (0->1) is open; edge 1 (0->2) is closed.
+        // Edge 0 should be isolated (size 1), not inflated to 2 by closed edge 1.
+        let net =
+            NetworkGraph::from_edges(&[0, 0], &[1, 2], &[10.0, 20.0], Some(&[true, false]), false)
+                .unwrap();
+
+        let comps = net.connected_components();
+        assert_eq!(comps.component_size, vec![1, 0]);
+        assert_eq!(comps.is_isolated, vec![true, true]);
+        assert_ne!(comps.component_id[0], comps.component_id[1]);
+    }
+
+    #[test]
+    fn shortest_path_selects_min_cost_among_parallel_edges() {
+        // Two parallel edges 0 -> 1: edge 0 costs 100.0, edge 1 costs 5.0
+        let net = NetworkGraph::from_edges(&[0, 0], &[1, 1], &[100.0, 5.0], None, true).unwrap();
+
+        let sp = net.shortest_path(0, 1).unwrap();
+        assert_eq!(sp.edge_indices, vec![1]);
+        assert!((sp.total_cost - 5.0).abs() < 1e-9);
     }
 }

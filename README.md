@@ -25,7 +25,7 @@ Run analytical SQL, process large geospatial datasets, apportion linear features
 
 ## Workspace Layout
 
-- `crates/cosmkiwi-spatial-core`: Pure-Rust WKB/EWKB, `rstar` spatial indexing, non-destructive line-to-polygon allocation/clipping, `earcutr` triangulation, and `petgraph` / CSR network connectivity (`parallel` feature for `rayon`, compiles cleanly to `wasm32-unknown-unknown`).
+- `crates/cosmkiwi-spatial-core`: Pure-Rust WKB/EWKB, `rstar` spatial indexing, non-destructive line-to-polygon allocation/clipping, `geo` (`earcut`) triangulation, and native CSR network connectivity (`parallel` feature for `rayon`, compiles cleanly to `wasm32-unknown-unknown`).
 - `crates/bun-polars-ffi`: Thin `cdylib` glue crate (sole `polars` dependency, isolated behind `src/polars_compat.rs`) with `Arc<NativeResource>` generational handles (per-`DataFrame` `parking_lot::RwLock` and lock-free immutable reads) and `catch_unwind` panic boundaries.
 - `crates/edge-spatial-wasm`: Single-threaded `wasm-bindgen` bindings for Cloudflare Workers (R2 range reads) and browser runtimes (`@cosmkiwi/edge-spatial-wasm`).
 - `packages/bun-polars`: TypeScript API (`@cosmkiwi/bun-polars`) with deterministic `[Symbol.dispose]()` (`using`) cleanup.
@@ -33,11 +33,11 @@ Run analytical SQL, process large geospatial datasets, apportion linear features
 ## Quickstart (Bun)
 
 ```ts
-import { DataFrame, SpatialIndex, NetworkGraph } from "@cosmkiwi/bun-polars";
+import { DataFrame, LazyFrame } from "@cosmkiwi/bun-polars";
 
 // Lazy Parquet scan -> Polars SQL -> streaming collect with deterministic disposal
 {
-  using raw = DataFrame.scanParquet("assets.parquet");
+  using raw = LazyFrame.scanParquet("assets.parquet");
   using filtered = raw.sql(
     `SELECT id, length_m FROM self WHERE status = 'ACTIVE'`,
   );
@@ -46,6 +46,16 @@ import { DataFrame, SpatialIndex, NetworkGraph } from "@cosmkiwi/bun-polars";
   // Bulk columnar TypedArray extraction (single memcpy, zero row-object materialization)
   const { data, validity } = df.getColumn("length_m").toTypedArray();
   console.log(df.height, data.length, validity?.length);
+}
+
+// Multi-table standalone SQL (no separate SQLContext class needed)
+{
+  using orders = LazyFrame.scanParquet("orders.parquet");
+  using customers = LazyFrame.scanParquet("customers.parquet");
+  LazyFrame.sql(
+    `SELECT o.id, c.region, o.total FROM orders o JOIN customers c ON o.cust_id = c.id`,
+    { orders, customers },
+  ).sinkParquet("out/joined.parquet", { compression: "zstd" });
 }
 ```
 
@@ -64,7 +74,7 @@ _(TypeScript note: if your `tsconfig.json` defines a custom `"lib"` array, inclu
 
 **Strongest fit:**
 - **Bun ETL & binary packers:** Reading Parquet/CSV/NDJSON/Arrow IPC, transforming via Polars SQL, and extracting `toTypedArray()` / `toBinaryBuffers()` without materializing millions of JS row objects.
-- **Geospatial & network pipelines:** Point-in-polygon (`rstar`), non-destructive line-to-polygon allocation/clipping (`geo`), polygon triangulation (`earcutr`), and directed/undirected graph tracing, flow accumulation, and A* routing (`petgraph` + `.graph.bin` CSR).
+- **Geospatial & network pipelines:** Point-in-polygon (`rstar`), non-destructive line-to-polygon allocation/clipping (`geo`), polygon triangulation (`geo` / `earcut`), and directed/undirected graph tracing, flow accumulation, and shortest-path routing (native CSR + `.graph.bin`).
 - **Edge & browser spatial/graph queries:** Running the same pure-Rust spatial/network core in Cloudflare Workers or browsers via `@cosmkiwi/edge-spatial-wasm` (~657 KB raw `.wasm` / ~369 KB packaged npm artifact, single-threaded, zero `SharedArrayBuffer` / COOP-COEP requirement).
 
 **When another local/edge tool is a better fit:**
@@ -79,21 +89,21 @@ _(TypeScript note: if your `tsconfig.json` defines a custom `"lib"` array, inclu
 ## Benchmarks (TPC-H SF1, WKB Spatial & Edge WASM)
 
 <!-- BENCHMARKS:START -->
-Measured on `linux-x64` (AMD Ryzen 7 5825U with Radeon Graphics, 16 threads, Bun `1.4.5`, `release` with `mimalloc`, 2 warmup + 10 timed runs, commit `c69c08b`):
+Measured on `linux-x64` (AMD Ryzen 7 5825U with Radeon Graphics, 16 threads, Bun `1.4.5`, `release` with `mimalloc`, 2 warmup + 10 timed runs, commit `7b4935f`):
 
 - **Versions:** `@cosmkiwi/bun-polars@0.2.1` (Rust Polars `py-2.2.0`) · `@cosmkiwi/edge-spatial-wasm` `0.2.1` · `nodejs-polars` `0.26.2` · `python-polars` `2.2.0` · `duckdb` `2.0.1`
 
 | Benchmark | `@cosmkiwi/bun-polars` | `nodejs-polars` / JS | Python Polars | DuckDB |
 | :--- | ---: | ---: | ---: | ---: |
-| **Q1: Scan + Filter + Agg (6M lineitem)** | **22.8 ms** | 40.3 ms | 21.9 ms | 30.7 ms |
-| **Q2: High-Card GroupBy (200k keys)** | **133.1 ms** | 160.6 ms | 126.0 ms | 107.9 ms |
-| **Q3: 3-Way Join + GroupBy (TPC-H)** | **58.2 ms** · 461 MB isolated peak RSS | 164.3 ms | 150.3 ms · 459 MB isolated peak RSS | 68.6 ms · 389 MB isolated peak RSS |
-| **Q4: Filter → Zstd Parquet Sink (1.7M)** | **137.0 ms** · 444 MB isolated peak RSS | 327.9 ms | 123.8 ms | 180.9 ms |
-| **B1: Extract 1.5M `f64` + UTF-8 to JS** | **39.9 ms** · 197 MB isolated peak RSS | 190.1 ms (`toArray`) / 698.2 ms (`toRecords`, 712 MB isolated peak RSS) | — | — |
+| **Q1: Scan + Filter + Agg (6M lineitem)** | **22.3 ms** | 39.4 ms | 22.0 ms | 29.4 ms |
+| **Q2: High-Card GroupBy (200k keys)** | **131.4 ms** | 160.0 ms | 128.7 ms | 106.8 ms |
+| **Q3: 3-Way Join + GroupBy (TPC-H)** | **59.3 ms** · 447 MB isolated peak RSS | 169.1 ms | 151.5 ms · 471 MB isolated peak RSS | 71.3 ms · 399 MB isolated peak RSS |
+| **Q4: Filter → Zstd Parquet Sink (1.7M)** | **130.3 ms** · 460 MB isolated peak RSS | 360.7 ms | 126.0 ms | 178.4 ms |
+| **B1: Extract 1.5M `f64` + UTF-8 to JS** | **30.9 ms** · 177 MB isolated peak RSS | 193.3 ms (`toArray`) / 2449.6 ms (`toRecords`, 714 MB isolated peak RSS) | — | — |
 | **B2: Extract 250k `f64` + WKB Binary** | **12.0 ms** | Unsupported | — | — |
-| **S1: Point-in-Polygon (250k × 100)** | **15.3 ms** (`rstar`) · 89 MB isolated peak RSS | 46.2 ms (JS ray-cast) | — | 196.3 ms (`spatial`) |
-| **S2: Line-to-Polygon Clip (50k × 100)** | **37.2 ms** (`geo`) | — | — | — |
-| **S3: Network Trace + Flow + CSR (100k)** | **23.1 ms** (`petgraph`) | 10.3 ms (JS BFS only) | — | — |
+| **S1: Point-in-Polygon (250k × 100)** | **14.1 ms** (`rstar`) · 87 MB isolated peak RSS | 47.1 ms (JS ray-cast) | — | 197.6 ms (`spatial`) |
+| **S2: Line-to-Polygon Clip (50k × 100)** | **36.4 ms** (`geo`) | — | — | — |
+| **S3: Network Trace + Flow + CSR (100k)** | **22.4 ms** (`petgraph`) | 7.9 ms (JS BFS only) | — | — |
 
 _Note: Memory figures above are isolated per-process peak RSS (whole MB). `—` indicates no comparable benchmark was run for that engine. On `S3`, `JS BFS only` performs unweighted reachability whereas `bun-polars` builds the graph, traces via Dijkstra, accumulates flow, and serializes a 1.7 MB `.graph.bin` CSR buffer._
 
@@ -101,9 +111,9 @@ _Note: Memory figures above are isolated per-process peak RSS (whole MB). `—` 
 
 | WASM Benchmark | Median (ms) | p95 (ms) | Cold (ms) |
 | :--- | ---: | ---: | ---: |
-| **W1: CSR `.graph.bin` Deserialize (100k edges / 1.7 MB)** | **1.3** | 1.4 | 5.8 |
-| **W2: Network Trace (100k edges)** | **21.8** | 23.1 | 34.4 |
-| **W3: Point-in-Polygon (50k × 100 zones)** | **10.1** | 10.4 | 15.1 |
+| **W1: CSR `.graph.bin` Deserialize (100k edges / 1.7 MB)** | **1.3** | 1.4 | 8.4 |
+| **W2: Network Trace (100k edges)** | **21.3** | 22.9 | 33.7 |
+| **W3: Point-in-Polygon (50k × 100 zones)** | **10.3** | 11.3 | 14.7 |
 
 See [BENCHMARKS.md](https://github.com/CosmKiwi/bun-polars/blob/main/BENCHMARKS.md) for the full programmatically generated report (`median`, `mean`, `min`, `p95`, `max`, `cold`, `B3` dispatch microbenchmark, and isolated per-process Peak RSS breakdown), verified against [`benchmarks/results/latest.json`](./benchmarks/results/latest.json) via `bun run benchmarks:verify-report`.
 <!-- BENCHMARKS:END -->
@@ -134,7 +144,7 @@ All direct Polars calls are isolated in `crates/bun-polars-ffi/src/polars_compat
 
 ## Inspirations & References
 
-- **Core Foundations:** Built on [Polars](https://pola.rs/) (Arrow-native SQL & streaming engine), [Bun](https://bun.sh/) (`bun:ffi`), and the Rust geospatial/graph ecosystem ([`geo`](https://github.com/georust/geo), [`rstar`](https://github.com/georust/rstar), [`earcutr`](https://github.com/frewsxcv/earcutr), [`petgraph`](https://github.com/petgraph/petgraph), and [`mimalloc`](https://github.com/microsoft/mimalloc)).
+- **Core Foundations:** Built on [Polars](https://pola.rs/) (Arrow-native SQL & streaming engine), [Bun](https://bun.sh/) (`bun:ffi`), and the Rust geospatial ecosystem ([`geo`](https://github.com/georust/geo), [`rstar`](https://github.com/georust/rstar), and [`mimalloc`](https://github.com/microsoft/mimalloc)).
 - **Polars 2.x Streaming & Spilling:** Khuyen Tran ([CodeCut](https://codecut.ai/)) — practical benchmarks on Polars 2.x streaming defaults, partitioned group-bys, spilling joins, and DuckDB vs. Polars memory trade-offs.
 - **Production Embedded TypeScript Analytics:** Barry Jones (Violet Labs, _Ducks in a Row_) — production container lessons on allocator RSS retention, isolated spill directories, and safe SQL sandboxing for multi-tenant dashboards and AI agents.
 - **Future Geospatial & Distributed Directions:** Geoff Boeing ([OSMnx](https://osmnx.readthedocs.io/)) for local `.osm.pbf` road/network graph extraction and Hardcharger for Parquet row-group sharding patterns (see [ROADMAP.md](https://github.com/CosmKiwi/bun-polars/blob/main/ROADMAP.md)).

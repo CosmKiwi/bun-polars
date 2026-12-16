@@ -4,13 +4,13 @@ Guidance for AI coding agents and contributors working in this repository.
 
 ## Project Overview
 
-`@cosmkiwi/bun-polars` is a native Rust columnar analytics (Polars 2.x SQL / `LazyFrame`), geospatial (`rstar`, `geo`, `earcutr`), and network connectivity (`petgraph` + `.graph.bin` CSR) engine for **Bun (`bun:ffi`)** and **Edge/Browser runtimes (`@cosmkiwi/edge-spatial-wasm`, `wasm32`)**.
+`@cosmkiwi/bun-polars` is a native Rust columnar analytics (Polars 2.x SQL / `LazyFrame`), geospatial (`rstar`, `geo` / `earcut`), and network connectivity (native CSR + `.graph.bin`) engine for **Bun (`bun:ffi`)** and **Edge/Browser runtimes (`@cosmkiwi/edge-spatial-wasm`, `wasm32`)**.
 
 ### Repository Map
 
 | Path | Responsibility |
 | :--- | :--- |
-| `crates/cosmkiwi-spatial-core/` | Pure-Rust WKB/EWKB, `rstar` R-Tree, line-to-polygon allocation/clipping, `earcutr` triangulation, `petgraph` + CSR `.graph.bin`. **Zero Polars, Bun, or JS dependencies** (`parallel` feature toggles `rayon`; must compile cleanly on `wasm32-unknown-unknown`). |
+| `crates/cosmkiwi-spatial-core/` | Pure-Rust WKB/EWKB, `rstar` R-Tree, line-to-polygon allocation/clipping, `geo` (`earcut`) triangulation, native CSR graph engine + `.graph.bin`. **Zero Polars, Bun, or JS dependencies** (`parallel` feature toggles `rayon`; must compile cleanly on `wasm32-unknown-unknown`). |
 | `crates/bun-polars-ffi/` | Thin `cdylib` FFI bridge for Bun. **Sole `polars` dependency** in the workspace, isolated behind `src/polars_compat.rs`. Uses `Arc<NativeResource>` generational handles (`src/registry.rs`), `sqlparser` fail-closed AST policy (`src/sql_policy.rs`), and `catch_unwind` panic boundaries. |
 | `crates/edge-spatial-wasm/` | Single-threaded `wasm-bindgen` wrapper around `cosmkiwi-spatial-core` (`@cosmkiwi/edge-spatial-wasm`, no `SharedArrayBuffer`). |
 | `packages/bun-polars/` | TypeScript API (`@cosmkiwi/bun-polars`) implementing `Disposable` (`using`), `LazyFrame`, `DataFrame`, `Column`, `StringView`, `BinaryView`, `SpatialIndex`, and `NetworkGraph`. |
@@ -21,7 +21,7 @@ Guidance for AI coding agents and contributors working in this repository.
 
 ## Core Architectural Invariants (Do Not Break)
 
-1. **Polars isolation:** All direct `polars` crate imports belong strictly in `crates/bun-polars-ffi/src/polars_compat.rs`. Never add `polars` to `cosmkiwi-spatial-core` or `edge-spatial-wasm`.
+1. **Polars isolation:** Keep `polars` strictly confined to the `crates/bun-polars-ffi` crate (never add `polars` to `cosmkiwi-spatial-core` or `edge-spatial-wasm`), with Polars I/O, SQL, and streaming version adapters centralized in `crates/bun-polars-ffi/src/polars_compat.rs`.
 2. **Spatial-core portability:** `cosmkiwi-spatial-core` must always pass both `cargo test -p cosmkiwi-spatial-core --no-default-features` and `cargo check -p edge-spatial-wasm --target wasm32-unknown-unknown`.
 3. **FFI memory contract (Copy-and-Free):** Rust allocates owned buffers (`Vec::into_boxed_slice()`), Bun copies into JS-owned `TypedArray`s and immediately frees via `bp_free_bytes`. Never return borrowed Rust pointers into JS heap objects.
 4. **Lock-free registry execution:** Acquire the global `SlotMap` lock in `registry.rs` only for `get` + `Arc::clone` and drop it before executing queries, spatial indexing, or graph traversal.

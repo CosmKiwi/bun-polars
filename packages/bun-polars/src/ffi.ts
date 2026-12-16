@@ -1,4 +1,4 @@
-import { dlopen, FFIType, ptr, suffix, toArrayBuffer, type Pointer } from "bun:ffi";
+import { CString, dlopen, FFIType, ptr, suffix, toArrayBuffer, type Pointer } from "bun:ffi";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -401,58 +401,101 @@ export function bufPtr(
   return ptr(buf);
 }
 
+const EMPTY_U8 = new Uint8Array(0);
+
+// Reusable single-call scratch slots (safe because bun:ffi calls are synchronous and
+// per-isolate/Worker single-threaded). `readLastError()` uses its own dedicated pair so
+// error reporting never clobbers an in-flight call's output slots.
+const outPtrScratch = new BigUint64Array(1);
+const outLenScratch = new BigUint64Array(1);
+const errPtrScratch = new BigUint64Array(1);
+const errLenScratch = new BigUint64Array(1);
+export const scalarU64Scratch = new BigUint64Array(1);
+
 export function copyAndFreeBytes(outPtrBuf: BigUint64Array, outLenBuf: BigUint64Array): Uint8Array {
   const lib = getNativeLib();
-  const rawPtr = Number(outPtrBuf[0]);
+  const rawPtr = outPtrBuf[0];
   const len = Number(outLenBuf[0]);
 
-  if (rawPtr === 0 || len === 0) {
-    return new Uint8Array(0);
+  if (rawPtr === 0n || len === 0) {
+    return EMPTY_U8;
   }
 
   try {
-    return new Uint8Array(toArrayBuffer(rawPtr as Pointer, 0, len)).slice();
+    return new Uint8Array(toArrayBuffer(rawPtr as unknown as Pointer, 0, len)).slice();
   } finally {
-    lib.symbols.bp_free_bytes(rawPtr as Pointer, BigInt(len));
+    lib.symbols.bp_free_bytes(rawPtr as unknown as Pointer, len);
+  }
+}
+
+export function copyAndFreeString(outPtrBuf: BigUint64Array, outLenBuf: BigUint64Array): string {
+  const lib = getNativeLib();
+  const rawPtr = outPtrBuf[0];
+  const len = Number(outLenBuf[0]);
+
+  if (rawPtr === 0n || len === 0) {
+    return "";
+  }
+
+  try {
+    return new CString(rawPtr as unknown as Pointer, 0, len).toString();
+  } finally {
+    lib.symbols.bp_free_bytes(rawPtr as unknown as Pointer, len);
   }
 }
 
 export function readOwnedBytes(
   fn: (outPtr: Pointer, outLen: Pointer) => number,
 ): Uint8Array {
-  const outPtrBuf = new BigUint64Array(1);
-  const outLenBuf = new BigUint64Array(1);
-
-  const status = fn(ptr(outPtrBuf), ptr(outLenBuf));
+  outPtrScratch[0] = 0n;
+  outLenScratch[0] = 0n;
+  const status = fn(ptr(outPtrScratch), ptr(outLenScratch));
   if (status !== 0) {
     throw new Error(readLastError() || `FFI call failed with status ${status}`);
   }
 
-  return copyAndFreeBytes(outPtrBuf, outLenBuf);
+  return copyAndFreeBytes(outPtrScratch, outLenScratch);
 }
 
 export function readOwnedString(
   fn: (outPtr: Pointer, outLen: Pointer) => number,
 ): string {
-  return textDecoder.decode(readOwnedBytes(fn));
+  outPtrScratch[0] = 0n;
+  outLenScratch[0] = 0n;
+  const status = fn(ptr(outPtrScratch), ptr(outLenScratch));
+  if (status !== 0) {
+    throw new Error(readLastError() || `FFI call failed with status ${status}`);
+  }
+
+  return copyAndFreeString(outPtrScratch, outLenScratch);
 }
 
 export function decodeUtf8(bytes: Uint8Array): string {
   return textDecoder.decode(bytes);
 }
 
+/**
+ * Returns the underlying `ArrayBuffer` without copying when `bytes` owns the entire
+ * buffer starting at offset 0 (the common case for buffers returned by `copyAndFreeBytes`).
+ */
+export function toOwnedArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  if (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) {
+    return bytes.buffer as ArrayBuffer;
+  }
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+}
+
 export function readLastError(): string {
   const lib = getNativeLib();
-  const outPtrBuf = new BigUint64Array(1);
-  const outLenBuf = new BigUint64Array(1);
+  errPtrScratch[0] = 0n;
+  errLenScratch[0] = 0n;
 
-  const status = lib.symbols.bp_last_error(ptr(outPtrBuf), ptr(outLenBuf));
+  const status = lib.symbols.bp_last_error(ptr(errPtrScratch), ptr(errLenScratch));
   if (status !== 0) {
     return "";
   }
 
-  const bytes = copyAndFreeBytes(outPtrBuf, outLenBuf);
-  return bytes.byteLength > 0 ? textDecoder.decode(bytes) : "";
+  return copyAndFreeString(errPtrScratch, errLenScratch);
 }
 
 export function checkStatus(status: number, context: string): void {

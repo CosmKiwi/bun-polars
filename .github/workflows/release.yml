@@ -146,13 +146,21 @@ jobs:
       - name: Build edge-spatial-wasm (wasm32-unknown-unknown)
         run: cargo build --release -p edge-spatial-wasm --target wasm32-unknown-unknown
 
-      - name: Generate clean ESM bindings (bundler + web)
+      - name: Generate clean ESM bindings & optimize WASM (bundler + web)
         shell: bash
         run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq binaryen
           WASM="target/wasm32-unknown-unknown/release/edge_spatial_wasm.wasm"
           mkdir -p dist-wasm/bundler dist-wasm/web
           wasm-bindgen "$WASM" --target bundler --out-dir dist-wasm/bundler
           wasm-bindgen "$WASM" --target web --out-dir dist-wasm/web
+          wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int \
+            dist-wasm/bundler/edge_spatial_wasm_bg.wasm \
+            -o dist-wasm/bundler/edge_spatial_wasm_bg.wasm
+          wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int \
+            dist-wasm/web/edge_spatial_wasm_bg.wasm \
+            -o dist-wasm/web/edge_spatial_wasm_bg.wasm
+          ls -lh dist-wasm/bundler/edge_spatial_wasm_bg.wasm dist-wasm/web/edge_spatial_wasm_bg.wasm
           bun scripts/pack-platform-pkg.ts \
             --mode wasm \
             --version ${{ needs.resolve-version.outputs.version }} \
@@ -209,6 +217,7 @@ jobs:
           bun scripts/pack-platform-pkg.ts \
             --mode sync-main \
             --version "$VER"
+          bun run docs:llms
 
           PUBLISH_FLAGS="--access public"
           if [[ "$VER" == *-* ]]; then
