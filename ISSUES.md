@@ -46,36 +46,33 @@ Verified bugs, performance/memory inefficiencies, and documentation/packaging al
 
 ## P1 — Performance & Memory Inefficiencies
 
-- [ ] **10. Double-copy on every `toTypedArray()`, `toBinaryBuffers()`, and `triangulatePolygons()` call**
-  - **Location:** `packages/bun-polars/src/ffi.ts` (`copyAndFreeBytes`), `column.ts` (`wrapTypedBytes`, `offsetsBuf`), `data-frame.ts` (`triangulatePolygons`)
-  - **Impact:** `copyAndFreeBytes()` already allocates a fresh `Uint8Array` (`byteOffset === 0`, exact length). Calling `bytes.buffer.slice(...)` immediately afterward makes a second full JS copy and **doubles peak JS RAM** for every extracted numeric column / triangulation mesh.
-  - **Fix:** Construct TypedArrays directly over `bytes.buffer` when `byteOffset === 0 && byteLength === bytes.buffer.byteLength` (and aligned).
+- [x] **10. Double-copy on every `toTypedArray()`, `toBinaryBuffers()`, and `triangulatePolygons()` call**
+  - **Location:** `packages/bun-polars/src/ffi.ts` (`toOwnedArrayBuffer`), `column.ts`, `data-frame.ts`
+  - **Resolution:** Added zero-copy `toOwnedArrayBuffer()` returning `bytes.buffer` directly when `byteOffset === 0 && byteLength === bytes.buffer.byteLength`, removing the extra `bytes.buffer.slice()` copy across `wrapTypedBytes()`, `toBinaryBuffers()`, and `triangulatePolygons()`.
 
-- [ ] **11. Extra copies & allocations on the Rust/TS FFI boundary**
+- [x] **11. Extra copies & allocations on the Rust/TS FFI boundary**
   - **Location:** `crates/bun-polars-ffi/src/export.rs`, `crates/bun-polars-ffi/src/lib.rs`, `packages/bun-polars/src/data-frame.ts`
-  - **Details:**
-    - `export_binary_buffers()` calls `.rechunk()` even though it immediately copies into flat `offsets + data`, and iterates twice.
-    - When nulls exist, `export_numeric_ca!` pushes bytes element-by-element instead of bulk-copying the Arrow values buffer + unpacking the validity bitmap.
-    - `bp_df_triangulate_polygons` converts `Vec<f64>` / `Vec<u32>` via `.iter().flat_map(to_ne_bytes).collect()` instead of a bulk byte-slice copy.
-    - `DataFrame.fromColumns()` on `string[]` allocates `N` separate `Uint8Array`s (including `new Uint8Array(0)` for nulls) before copying into `packed`.
+  - **Resolution:**
+    - `export_typed_array()` / `export_numeric_ca!` now bulk-copies Arrow chunk value buffers directly (including nullable columns via Arrow validity bitmap unpacking) without rechunking.
+    - `export_binary_buffers()` runs in a single pass without `.rechunk()` and bulk-copies packed offsets.
+    - `bp_df_triangulate_polygons` bulk-copies `vertices`, `indices`, and `feature_offsets` slices instead of `.flat_map(to_ne_bytes)`.
+    - `DataFrame.fromColumns()` for `string[]` uses `TextEncoder.encodeInto()` into a single growing buffer with zero per-row `Uint8Array` allocations.
 
-- [ ] **12. `NetworkGraph` per-query adjacency rebuild + WASM dense JSON serialization**
-  - **Location:** `crates/cosmkiwi-spatial-core/src/network.rs` (`trace`, `shortest_path_with_costs`), `crates/edge-spatial-wasm/src/lib.rs` (`traceJson`, `queryPointsJson`, `connectedComponentsJson`)
-  - **Impact:** `trace()` allocates a fresh `Vec<Vec<...>>` adjacency list (and an unused `best_hops` vec) on every call; `shortest_path_with_costs()` rebuilds a `petgraph::DiGraph` on every call; WASM endpoints serialize dense 50k–100k element arrays to JSON and `JSON.parse()` them in JS (major driver of `W2: 21.8 ms`).
-  - **Fix:** Cache CSR adjacency inside `NetworkGraph`, drop unused `best_hops`, and expose flat TypedArray / sparse reachable edge ID returns in `@cosmkiwi/edge-spatial-wasm`.
+- [x] **12. `NetworkGraph` per-query adjacency rebuild + WASM dense JSON serialization**
+  - **Location:** `crates/cosmkiwi-spatial-core/src/network.rs`, `crates/edge-spatial-wasm/src/lib.rs`
+  - **Resolution:** Added lazy `OnceLock<CachedCsrAdjacency>` (forward + reverse CSR) on `NetworkGraph`, removed unused `best_hops` in `trace()`, added `trace_reachable_edge_ids()`, and exposed zero-JSON `traceReachableEdgeIds()` + `connectedComponentIds()` (`Uint32Array`) on `@cosmkiwi/edge-spatial-wasm`.
 
-- [ ] **13. `SpatialIndex` does not actually use `geo::PreparedGeometry` (or per-polygon leaves)**
+- [x] **13. `SpatialIndex` does not actually use `geo::PreparedGeometry` (or per-polygon leaves)**
   - **Location:** `crates/cosmkiwi-spatial-core/src/spatial_index.rs`
-  - **Impact:** Doc comments reference `geo::PreparedGeometry`, but `IndexedPolygon` stores raw `MultiPolygon<f64>` and calls `entry.poly.contains(&point)`. Complex coastal/administrative `MultiPolygon`s would benefit significantly from indexing individual component polygons or using prepared geometries / per-ring AABBs.
+  - **Resolution:** Indexed individual component polygons of `MultiPolygon`s as per-part R-Tree leaves (`IndexLeaf { idx, part_idx, envelope }`), testing `entry.poly.0[leaf.part_idx].contains(&point)` directly and deduplicating `candidates_in_envelope()`; updated doc comments accurately.
 
-- [ ] **14. Uncached immutable `DataFrame` metadata**
-  - **Location:** `packages/bun-polars/src/data-frame.ts` (`.height`, `.columns`, `.schema`, `.getColumn(name)`)
-  - **Impact:** `DataFrame` is immutable from JS after construction, yet each access makes a fresh FFI + `JSON.parse` round-trip.
-  - **Fix:** Cache `schemaFields` and `height` lazily on the `DataFrame` instance.
+- [x] **14. Uncached immutable `DataFrame` metadata**
+  - **Location:** `packages/bun-polars/src/data-frame.ts` (`.height`, `.schemaFields`, `.columns`, `.schema`, `.getColumn`)
+  - **Resolution:** Lazily caches `#cachedHeight` and `#cachedSchemaFields` on `DataFrame` (while still checking `this.handle` so disposed handles throw immediately).
 
-- [ ] **15. Minor: `Vec<usize>` index allocation for `par::map_slice`**
-  - **Location:** `crates/cosmkiwi-spatial-core/src/spatial_index.rs`, `clipping.rs`
-  - **Impact:** Allocates a `Vec<usize>` (`0..len`) solely to pass a slice to `par::map_slice`.
+- [x] **15. Minor: `Vec<usize>` index allocation for `par::map_slice`**
+  - **Location:** `crates/cosmkiwi-spatial-core/src/par.rs`, `spatial_index.rs`, `clipping.rs`
+  - **Resolution:** Added `par::map_indices(len, f)` (`(0..len).into_par_iter()` / `(0..len)`) and replaced temporary `Vec<usize>` allocations in `spatial_index.rs` and `clipping.rs`.
 
 ---
 

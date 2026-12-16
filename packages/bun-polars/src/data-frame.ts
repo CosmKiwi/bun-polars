@@ -10,6 +10,7 @@ import {
   getNativeLib,
   readOwnedBytes,
   readOwnedString,
+  toOwnedArrayBuffer,
 } from "./ffi.js";
 import { NativeHandle } from "./handle.js";
 import { LazyFrame, registerDataFrameFactory } from "./lazy-frame.js";
@@ -219,9 +220,54 @@ function appendColumnInput(dfHandle: bigint, name: string, input: ColumnInput): 
     return;
   }
 
-  if (typeof firstNonNull === "string" || firstNonNull instanceof Uint8Array) {
-    const isUtf8 = typeof firstNonNull === "string";
-    const chunks: Uint8Array[] = new Array(len);
+  if (typeof firstNonNull === "string") {
+    const offsets = new Uint32Array(len + 1);
+    const validity = new Uint8Array(len);
+    let hasNull = false;
+    let totalBytes = 0;
+    const encoder = new TextEncoder();
+    let capacity = Math.max(64, len * 16);
+    let packed = new Uint8Array(capacity);
+
+    for (let i = 0; i < len; i++) {
+      const v = input[i];
+      if (v === null || v === undefined) {
+        hasNull = true;
+        validity[i] = 0;
+      } else {
+        validity[i] = 1;
+        const s = v as string;
+        const maxNeeded = s.length * 3;
+        if (totalBytes + maxNeeded > capacity) {
+          capacity = Math.max(capacity * 2, totalBytes + maxNeeded);
+          const next = new Uint8Array(capacity);
+          next.set(packed.subarray(0, totalBytes));
+          packed = next;
+        }
+        const { written } = encoder.encodeInto(s, packed.subarray(totalBytes));
+        totalBytes += written;
+      }
+      offsets[i + 1] = totalBytes;
+    }
+
+    const finalPacked = packed.subarray(0, totalBytes);
+    const status = lib.symbols.bp_df_append_binary_col(
+      dfHandle,
+      bufPtr(nameBytes),
+      BigInt(nameBytes.byteLength),
+      1,
+      bufPtr(offsets),
+      BigInt(offsets.length),
+      bufPtr(finalPacked),
+      BigInt(finalPacked.byteLength),
+      hasNull ? bufPtr(validity) : null,
+      hasNull ? BigInt(len) : 0n,
+    );
+    checkStatus(status, `fromColumns("${name}")`);
+    return;
+  }
+
+  if (firstNonNull instanceof Uint8Array) {
     const offsets = new Uint32Array(len + 1);
     const validity = new Uint8Array(len);
     let hasNull = false;
@@ -232,12 +278,9 @@ function appendColumnInput(dfHandle: bigint, name: string, input: ColumnInput): 
       if (v === null || v === undefined) {
         hasNull = true;
         validity[i] = 0;
-        chunks[i] = new Uint8Array(0);
       } else {
-        const bytes = isUtf8 ? encodeUtf8(v as string) : (v as Uint8Array);
         validity[i] = 1;
-        chunks[i] = bytes;
-        totalBytes += bytes.byteLength;
+        totalBytes += (v as Uint8Array).byteLength;
       }
       offsets[i + 1] = totalBytes;
     }
@@ -245,10 +288,13 @@ function appendColumnInput(dfHandle: bigint, name: string, input: ColumnInput): 
     const packed = new Uint8Array(totalBytes);
     let cursor = 0;
     for (let i = 0; i < len; i++) {
-      const chunk = chunks[i];
-      if (chunk.byteLength > 0) {
-        packed.set(chunk, cursor);
-        cursor += chunk.byteLength;
+      const v = input[i];
+      if (v !== null && v !== undefined) {
+        const chunk = v as Uint8Array;
+        if (chunk.byteLength > 0) {
+          packed.set(chunk, cursor);
+          cursor += chunk.byteLength;
+        }
       }
     }
 
@@ -256,7 +302,7 @@ function appendColumnInput(dfHandle: bigint, name: string, input: ColumnInput): 
       dfHandle,
       bufPtr(nameBytes),
       BigInt(nameBytes.byteLength),
-      isUtf8 ? 1 : 0,
+      0,
       bufPtr(offsets),
       BigInt(offsets.length),
       bufPtr(packed),
@@ -272,6 +318,9 @@ function appendColumnInput(dfHandle: bigint, name: string, input: ColumnInput): 
 }
 
 export class DataFrame extends NativeHandle {
+  #cachedHeight: number | null = null;
+  #cachedSchemaFields: SchemaField[] | null = null;
+
   /** @internal */
   static fromHandle(handle: bigint): DataFrame {
     return new DataFrame(handle);
@@ -387,19 +436,29 @@ export class DataFrame extends NativeHandle {
   }
 
   get height(): number {
+    const h = this.handle;
+    if (this.#cachedHeight !== null) {
+      return this.#cachedHeight;
+    }
     const lib = getNativeLib();
     const outHeight = new BigUint64Array(1);
-    const status = lib.symbols.bp_df_height(this.handle, ptr(outHeight));
+    const status = lib.symbols.bp_df_height(h, ptr(outHeight));
     checkStatus(status, "DataFrame.height");
-    return Number(outHeight[0]);
+    this.#cachedHeight = Number(outHeight[0]);
+    return this.#cachedHeight;
   }
 
   get schemaFields(): SchemaField[] {
+    const h = this.handle;
+    if (this.#cachedSchemaFields !== null) {
+      return this.#cachedSchemaFields;
+    }
     const lib = getNativeLib();
     const json = readOwnedString((outPtr, outLen) =>
-      lib.symbols.bp_df_schema_json(this.handle, outPtr, outLen),
+      lib.symbols.bp_df_schema_json(h, outPtr, outLen),
     );
-    return JSON.parse(json) as SchemaField[];
+    this.#cachedSchemaFields = JSON.parse(json) as SchemaField[];
+    return this.#cachedSchemaFields;
   }
 
   get columns(): string[] {
@@ -607,15 +666,9 @@ export class DataFrame extends NativeHandle {
     const offBytes = copyAndFreeBytes(outOffPtr, outOffLen);
 
     return {
-      vertices: new Float64Array(
-        vertsBytes.buffer.slice(vertsBytes.byteOffset, vertsBytes.byteOffset + vertsBytes.byteLength),
-      ),
-      indices: new Uint32Array(
-        idxBytes.buffer.slice(idxBytes.byteOffset, idxBytes.byteOffset + idxBytes.byteLength),
-      ),
-      featureOffsets: new Uint32Array(
-        offBytes.buffer.slice(offBytes.byteOffset, offBytes.byteOffset + offBytes.byteLength),
-      ),
+      vertices: new Float64Array(toOwnedArrayBuffer(vertsBytes)),
+      indices: new Uint32Array(toOwnedArrayBuffer(idxBytes)),
+      featureOffsets: new Uint32Array(toOwnedArrayBuffer(offBytes)),
     };
   }
 

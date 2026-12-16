@@ -7,6 +7,7 @@ import {
   encodeJson,
   encodeUtf8,
   getNativeLib,
+  toOwnedArrayBuffer,
 } from "./ffi.js";
 import type {
   BinaryBuffersResult,
@@ -31,7 +32,7 @@ interface BinaryBuffersMetaJson {
 }
 
 function wrapTypedBytes(dtype: string, bytes: Uint8Array): NumericTypedArray {
-  const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  const buf = toOwnedArrayBuffer(bytes);
   switch (dtype) {
     case "u8":
     case "bool":
@@ -160,10 +161,7 @@ export class Column {
     const valBytes = copyAndFreeBytes(outValPtr, outValLen);
 
     const meta = JSON.parse(decodeUtf8(metaBytes)) as BinaryBuffersMetaJson;
-    const offsetsBuf = offsetsBytes.buffer.slice(
-      offsetsBytes.byteOffset,
-      offsetsBytes.byteOffset + offsetsBytes.byteLength,
-    );
+    const offsetsBuf = toOwnedArrayBuffer(offsetsBytes);
     const offsets =
       meta.offsetWidth === 8
         ? new BigUint64Array(offsetsBuf)

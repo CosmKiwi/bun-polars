@@ -246,8 +246,7 @@ pub fn allocate_lines_to_polygons(
     wkbs: &[Option<&[u8]>],
     opts: AllocateOpts,
 ) -> Result<Vec<LineAllocationRow>, String> {
-    let row_indices: Vec<usize> = (0..wkbs.len()).collect();
-    let per_row: Vec<Result<Vec<LineAllocationRow>, String>> = par::map_slice(&row_indices, |&i| {
+    let per_row: Vec<Result<Vec<LineAllocationRow>, String>> = par::map_indices(wkbs.len(), |i| {
         let Some(bytes) = wkbs[i] else {
             return Ok(Vec::new());
         };

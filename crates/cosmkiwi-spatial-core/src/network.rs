@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, VecDeque};
+use std::sync::OnceLock;
 
 use geo::{Coord, Distance, Euclidean, Geometry, Haversine, Point};
 use petgraph::algo::astar;
@@ -114,12 +115,21 @@ impl RTreeObject for SnapNode {
     }
 }
 
+#[derive(Debug, Clone)]
+struct CachedCsrAdjacency {
+    fwd_row_ptr: Vec<usize>,
+    fwd_edges: Vec<(usize, usize, f64)>, // (to_node, edge_idx, length_m)
+    rev_row_ptr: Vec<usize>,
+    rev_edges: Vec<(usize, usize, f64)>, // (from_node, edge_idx, length_m)
+}
+
 /// Topological or spatially-snapped directed/undirected network graph.
 #[derive(Debug, Clone)]
 pub struct NetworkGraph {
     pub directed: bool,
     pub num_nodes: u32,
     pub edges: Vec<EdgeRecord>,
+    cached_adj: OnceLock<CachedCsrAdjacency>,
 }
 
 impl NetworkGraph {
@@ -162,6 +172,7 @@ impl NetworkGraph {
             directed,
             num_nodes: if has_any { max_node + 1 } else { 0 },
             edges,
+            cached_adj: OnceLock::new(),
         })
     }
 
@@ -267,6 +278,7 @@ impl NetworkGraph {
             directed,
             num_nodes: next_node_id,
             edges,
+            cached_adj: OnceLock::new(),
         })
     }
 
@@ -324,33 +336,63 @@ impl NetworkGraph {
         }
     }
 
+    fn adjacency(&self) -> &CachedCsrAdjacency {
+        self.cached_adj.get_or_init(|| {
+            let n_nodes = self.num_nodes as usize;
+            let mut fwd_counts = vec![0usize; n_nodes];
+            let mut rev_counts = vec![0usize; n_nodes];
+            let mut open_count = 0usize;
+            for e in &self.edges {
+                if e.is_open {
+                    fwd_counts[e.from as usize] += 1;
+                    rev_counts[e.to as usize] += 1;
+                    open_count += 1;
+                }
+            }
+            let mut fwd_row_ptr = vec![0usize; n_nodes + 1];
+            let mut rev_row_ptr = vec![0usize; n_nodes + 1];
+            for i in 0..n_nodes {
+                fwd_row_ptr[i + 1] = fwd_row_ptr[i] + fwd_counts[i];
+                rev_row_ptr[i + 1] = rev_row_ptr[i] + rev_counts[i];
+            }
+            let mut fwd_cursor = fwd_row_ptr[..n_nodes].to_vec();
+            let mut rev_cursor = rev_row_ptr[..n_nodes].to_vec();
+            let mut fwd_edges = vec![(0usize, 0usize, 0.0f64); open_count];
+            let mut rev_edges = vec![(0usize, 0usize, 0.0f64); open_count];
+            for (ei, e) in self.edges.iter().enumerate() {
+                if !e.is_open {
+                    continue;
+                }
+                let u = e.from as usize;
+                let v = e.to as usize;
+                let fs = fwd_cursor[u];
+                fwd_cursor[u] += 1;
+                fwd_edges[fs] = (v, ei, e.length_m);
+
+                let rs = rev_cursor[v];
+                rev_cursor[v] += 1;
+                rev_edges[rs] = (u, ei, e.length_m);
+            }
+            CachedCsrAdjacency {
+                fwd_row_ptr,
+                fwd_edges,
+                rev_row_ptr,
+                rev_edges,
+            }
+        })
+    }
+
     /// Runs upstream/downstream/both Dijkstra traversal from `opts.seeds` respecting
     /// `is_open`, `max_distance_m`, and `max_hops`. Returns per-edge reachability metrics.
     pub fn trace(&self, opts: &TraceOpts) -> TraceResult {
         let n_nodes = self.num_nodes as usize;
-        let mut adj: Vec<Vec<(usize, usize, f64)>> = vec![Vec::new(); n_nodes];
+        let adj = self.adjacency();
 
         let dir = if self.directed {
             opts.direction
         } else {
             TraceDirection::Both
         };
-
-        for (edge_idx, e) in self.edges.iter().enumerate() {
-            if !e.is_open {
-                continue;
-            }
-            let u = e.from as usize;
-            let v = e.to as usize;
-            match dir {
-                TraceDirection::Downstream => adj[u].push((v, edge_idx, e.length_m)),
-                TraceDirection::Upstream => adj[v].push((u, edge_idx, e.length_m)),
-                TraceDirection::Both => {
-                    adj[u].push((v, edge_idx, e.length_m));
-                    adj[v].push((u, edge_idx, e.length_m));
-                }
-            }
-        }
 
         #[derive(Clone, Copy)]
         struct State {
@@ -379,14 +421,12 @@ impl NetworkGraph {
         }
 
         let mut best_dist = vec![f64::INFINITY; n_nodes];
-        let mut best_hops = vec![u32::MAX; n_nodes];
         let mut heap = BinaryHeap::new();
 
         for &seed in &opts.seeds {
             let s = seed as usize;
             if s < n_nodes {
                 best_dist[s] = 0.0;
-                best_hops[s] = 0;
                 heap.push(State {
                     dist: 0.0,
                     hops: 0,
@@ -406,11 +446,12 @@ impl NetworkGraph {
             if opts.max_hops.is_some_and(|mh| hops >= mh) {
                 continue;
             }
-            for &(next, edge_idx, w) in &adj[node] {
+
+            let mut visit = |next: usize, edge_idx: usize, w: f64| {
                 let nd = dist + w;
                 let nh = hops + 1;
                 if opts.max_distance_m.is_some_and(|md| nd > md) {
-                    continue;
+                    return;
                 }
                 if !edge_reachable[edge_idx] || nd < edge_dist[edge_idx] {
                     edge_reachable[edge_idx] = true;
@@ -419,12 +460,26 @@ impl NetworkGraph {
                 }
                 if nd < best_dist[next] {
                     best_dist[next] = nd;
-                    best_hops[next] = nh;
                     heap.push(State {
                         dist: nd,
                         hops: nh,
                         node: next,
                     });
+                }
+            };
+
+            if matches!(dir, TraceDirection::Downstream | TraceDirection::Both) {
+                for &(next, edge_idx, w) in
+                    &adj.fwd_edges[adj.fwd_row_ptr[node]..adj.fwd_row_ptr[node + 1]]
+                {
+                    visit(next, edge_idx, w);
+                }
+            }
+            if matches!(dir, TraceDirection::Upstream | TraceDirection::Both) {
+                for &(next, edge_idx, w) in
+                    &adj.rev_edges[adj.rev_row_ptr[node]..adj.rev_row_ptr[node + 1]]
+                {
+                    visit(next, edge_idx, w);
                 }
             }
         }
@@ -434,6 +489,16 @@ impl NetworkGraph {
             hop_count: edge_hops,
             network_distance_m: edge_dist,
         }
+    }
+
+    /// Sparse variant of `trace()` returning only the sorted `u32` indices of reachable edges.
+    pub fn trace_reachable_edge_ids(&self, opts: &TraceOpts) -> Vec<u32> {
+        let tr = self.trace(opts);
+        tr.is_reachable
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &r)| r.then_some(i as u32))
+            .collect()
     }
 
     /// Accumulates per-edge demand downstream in topological order (from extremities to outfalls).
@@ -781,6 +846,7 @@ impl NetworkGraph {
             directed,
             num_nodes,
             edges,
+            cached_adj: OnceLock::new(),
         })
     }
 }

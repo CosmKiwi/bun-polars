@@ -441,6 +441,17 @@ export function decodeUtf8(bytes: Uint8Array): string {
   return textDecoder.decode(bytes);
 }
 
+/**
+ * Returns the underlying `ArrayBuffer` without copying when `bytes` owns the entire
+ * buffer starting at offset 0 (the common case for buffers returned by `copyAndFreeBytes`).
+ */
+export function toOwnedArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  if (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) {
+    return bytes.buffer as ArrayBuffer;
+  }
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+}
+
 export function readLastError(): string {
   const lib = getNativeLib();
   const outPtrBuf = new BigUint64Array(1);

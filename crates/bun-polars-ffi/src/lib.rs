@@ -934,13 +934,21 @@ pub unsafe extern "C" fn bp_df_triangulate_polygons(
             spatial_bridge::df_triangulate_polygons(df, geom_col)
         })?;
 
-        let verts_bytes: Vec<u8> = res.vertices.iter().flat_map(|v| v.to_ne_bytes()).collect();
-        let idx_bytes: Vec<u8> = res.indices.iter().flat_map(|v| v.to_ne_bytes()).collect();
-        let off_bytes: Vec<u8> = res
-            .feature_offsets
-            .iter()
-            .flat_map(|v| v.to_ne_bytes())
-            .collect();
+        let verts_bytes = std::slice::from_raw_parts(
+            res.vertices.as_ptr() as *const u8,
+            res.vertices.len() * std::mem::size_of::<f64>(),
+        )
+        .to_vec();
+        let idx_bytes = std::slice::from_raw_parts(
+            res.indices.as_ptr() as *const u8,
+            res.indices.len() * std::mem::size_of::<u32>(),
+        )
+        .to_vec();
+        let off_bytes = std::slice::from_raw_parts(
+            res.feature_offsets.as_ptr() as *const u8,
+            res.feature_offsets.len() * std::mem::size_of::<u32>(),
+        )
+        .to_vec();
 
         abi::write_owned_bytes(verts_bytes, out_verts_ptr, out_verts_len)?;
         abi::write_owned_bytes(idx_bytes, out_indices_ptr, out_indices_len)?;

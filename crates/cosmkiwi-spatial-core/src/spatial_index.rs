@@ -1,4 +1,5 @@
-//! R-Tree spatial index (`rstar`) + `geo::PreparedGeometry` point-in-polygon matching.
+//! R-Tree spatial index (`rstar`) with per-polygon component leaves for fast point-in-polygon
+//! lookups and line-to-polygon clipping.
 
 use geo::{BoundingRect, Centroid, Contains, Geometry, LineString, MultiPolygon, Point, Polygon};
 use rstar::{AABB, RTree, RTreeObject};
@@ -34,6 +35,7 @@ impl MatchStrategy {
 #[derive(Clone, Debug)]
 struct IndexLeaf {
     idx: usize,
+    part_idx: usize,
     envelope: AABB<[f64; 2]>,
 }
 
@@ -50,8 +52,8 @@ pub(crate) struct IndexedPolygon {
     pub poly: MultiPolygon<f64>,
 }
 
-/// Cached R-Tree + `PreparedGeometry` polygon index for fast point-in-polygon
-/// lookups and line-to-polygon clipping.
+/// Cached R-Tree polygon index with per-component-polygon leaves for tight AABB pruning
+/// on complex coastal/administrative `MultiPolygon`s.
 pub struct SpatialIndex {
     tree: RTree<IndexLeaf>,
     pub(crate) polygons: Vec<IndexedPolygon>,
@@ -131,14 +133,25 @@ impl SpatialIndex {
             let Some(mp) = geometry_to_multipolygon(geom) else {
                 continue;
             };
-            let Some(rect) = mp.bounding_rect() else {
-                continue;
-            };
-            let envelope =
-                AABB::from_corners([rect.min().x, rect.min().y], [rect.max().x, rect.max().y]);
             let idx = polygons.len();
-            polygons.push(IndexedPolygon { id, poly: mp });
-            leaves.push(IndexLeaf { idx, envelope });
+            let mut added_leaf = false;
+            for (part_idx, part) in mp.0.iter().enumerate() {
+                if let Some(rect) = part.bounding_rect() {
+                    let envelope = AABB::from_corners(
+                        [rect.min().x, rect.min().y],
+                        [rect.max().x, rect.max().y],
+                    );
+                    leaves.push(IndexLeaf {
+                        idx,
+                        part_idx,
+                        envelope,
+                    });
+                    added_leaf = true;
+                }
+            }
+            if added_leaf {
+                polygons.push(IndexedPolygon { id, poly: mp });
+            }
         }
 
         let tree = RTree::bulk_load(leaves);
@@ -154,12 +167,16 @@ impl SpatialIndex {
         self.polygons.is_empty()
     }
 
-    /// Returns candidate polygon indices whose bounding envelopes intersect `envelope`.
+    /// Returns deduplicated candidate polygon indices whose component envelopes intersect `envelope`.
     pub(crate) fn candidates_in_envelope(&self, envelope: AABB<[f64; 2]>) -> Vec<usize> {
-        self.tree
+        let mut out: Vec<usize> = self
+            .tree
             .locate_in_envelope_intersecting(&envelope)
             .map(|leaf| leaf.idx)
-            .collect()
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     /// Finds the first polygon containing `point`.
@@ -167,7 +184,7 @@ impl SpatialIndex {
         let env = AABB::from_point([point.x(), point.y()]);
         for leaf in self.tree.locate_in_envelope_intersecting(&env) {
             let entry = &self.polygons[leaf.idx];
-            if entry.poly.contains(&point) {
+            if entry.poly.0[leaf.part_idx].contains(&point) {
                 return Some(entry.id.as_str());
             }
         }
@@ -197,8 +214,7 @@ impl SpatialIndex {
                 ys.len()
             ));
         }
-        let indices: Vec<usize> = (0..xs.len()).collect();
-        Ok(par::map_slice(&indices, |&i| {
+        Ok(par::map_indices(xs.len(), |i| {
             if validity.is_some_and(|v| v[i] == 0) {
                 return None;
             }
