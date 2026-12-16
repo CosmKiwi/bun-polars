@@ -9,6 +9,7 @@ use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use polars::polars_utils::compression::{GzipLevel, ZstdLevel};
 use polars::prelude::*;
 use polars::sql::SQLContext;
 use serde::{Deserialize, Serialize};
@@ -65,8 +66,30 @@ fn parse_parquet_compression(opts: &WriteParquetOpts) -> Result<ParquetCompressi
         "uncompressed" | "none" => Ok(ParquetCompression::Uncompressed),
         "snappy" => Ok(ParquetCompression::Snappy),
         "lz4" | "lz4raw" => Ok(ParquetCompression::Lz4Raw),
-        "gzip" => Ok(ParquetCompression::Gzip(None)),
-        "zstd" => Ok(ParquetCompression::Zstd(None)),
+        "gzip" => {
+            let level = match opts.compression_level {
+                Some(lvl) => {
+                    let lvl_u8 = u8::try_from(lvl)
+                        .map_err(|_| format!("invalid gzip compressionLevel: {lvl}"))?;
+                    Some(
+                        GzipLevel::try_new(lvl_u8)
+                            .map_err(|e| format!("invalid gzip compressionLevel {lvl}: {e}"))?,
+                    )
+                }
+                None => None,
+            };
+            Ok(ParquetCompression::Gzip(level))
+        }
+        "zstd" => {
+            let level = match opts.compression_level {
+                Some(lvl) => Some(
+                    ZstdLevel::try_new(lvl)
+                        .map_err(|e| format!("invalid zstd compressionLevel {lvl}: {e}"))?,
+                ),
+                None => None,
+            };
+            Ok(ParquetCompression::Zstd(level))
+        }
         other => Err(format!("unsupported parquet compression: {other}")),
     }
 }
@@ -399,5 +422,41 @@ fn any_value_to_json(val: &AnyValue<'_>) -> serde_json::Value {
             serde_json::Value::Array(items)
         }
         other => serde_json::Value::String(other.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_parquet_compression_honors_compression_level() {
+        let zstd = parse_parquet_compression(&WriteParquetOpts {
+            compression: Some("zstd".to_string()),
+            compression_level: Some(3),
+        })
+        .unwrap();
+        assert_eq!(
+            zstd,
+            ParquetCompression::Zstd(Some(ZstdLevel::try_new(3).unwrap()))
+        );
+
+        let gzip = parse_parquet_compression(&WriteParquetOpts {
+            compression: Some("gzip".to_string()),
+            compression_level: Some(6),
+        })
+        .unwrap();
+        assert_eq!(
+            gzip,
+            ParquetCompression::Gzip(Some(GzipLevel::try_new(6).unwrap()))
+        );
+
+        assert!(
+            parse_parquet_compression(&WriteParquetOpts {
+                compression: Some("gzip".to_string()),
+                compression_level: Some(99),
+            })
+            .is_err()
+        );
     }
 }

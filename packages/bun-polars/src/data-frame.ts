@@ -31,6 +31,7 @@ import type {
   TriangulationBuffers,
   TypedArrayResult,
   UnixDateFormat,
+  UnixDateOptions,
   WriteParquetOptions,
 } from "./types.js";
 import type { BinaryView, StringView } from "./views.js";
@@ -493,12 +494,17 @@ export class DataFrame extends NativeHandle {
   }
 
   /**
-   * Converts an epoch timestamp, `Date`, or ISO-8601 string column into `UInt32`
+   * Converts an epoch timestamp, `Date`, `Datetime`, or ISO-8601 string column into `UInt32`
    * `YYYYMMDD` or `(year << 4) | month` bit-packed values.
    */
-  withUnixDate(source: string, target: string, format: UnixDateFormat): DataFrame {
+  withUnixDate(
+    source: string,
+    target: string,
+    format: UnixDateFormat,
+    opts?: UnixDateOptions,
+  ): DataFrame {
     const lib = getNativeLib();
-    const payload = encodeJson({ source, target, format });
+    const payload = encodeJson({ source, target, format, unit: opts?.unit });
     const h = lib.symbols.bp_df_with_unix_date(
       this.handle,
       bufPtr(payload),
@@ -685,12 +691,31 @@ export class DataFrame extends NativeHandle {
     const out: Record<string, ColumnarValue> = {};
     for (const f of targets) {
       const col = new Column(f.name, f.dtype, () => this.handle);
+      const dtypeLower = f.dtype.toLowerCase();
       if (f.dtype === "String") {
         out[f.name] = col.toStringView();
       } else if (f.dtype === "Binary") {
         out[f.name] = col.toBinaryView();
-      } else {
+      } else if (
+        f.dtype === "Boolean" ||
+        dtypeLower === "date" ||
+        dtypeLower.startsWith("datetime") ||
+        f.dtype === "UInt8" ||
+        f.dtype === "UInt16" ||
+        f.dtype === "UInt32" ||
+        f.dtype === "UInt64" ||
+        f.dtype === "Int8" ||
+        f.dtype === "Int16" ||
+        f.dtype === "Int32" ||
+        f.dtype === "Int64" ||
+        f.dtype === "Float32" ||
+        f.dtype === "Float64"
+      ) {
         out[f.name] = col.toTypedArray();
+      } else {
+        throw new Error(
+          `DataFrame.toColumnar(): column "${f.name}" has dtype "${f.dtype}" which cannot be extracted as a flat columnar buffer; pass an explicit column subset to df.toColumnar([...])`,
+        );
       }
     }
     return out;

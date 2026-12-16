@@ -113,15 +113,22 @@ fn param_to_expr(val: &SqlParamValue) -> Result<Expr, String> {
             if !f.is_finite() {
                 return Err(format!("SQL bind parameter float must be finite, got {f}"));
             }
+            let format_float = |v: f64| -> String {
+                let mut s = v.to_string();
+                if !s.contains('.') && !s.contains('e') && !s.contains('E') {
+                    s.push_str(".0");
+                }
+                s
+            };
             if f.is_sign_negative() && *f != 0.0 {
                 Ok(Expr::UnaryOp {
                     op: UnaryOperator::Minus,
                     expr: Box::new(Expr::Value(
-                        Value::Number(f.abs().to_string(), false).into(),
+                        Value::Number(format_float(f.abs()), false).into(),
                     )),
                 })
             } else {
-                Ok(Expr::Value(Value::Number(f.to_string(), false).into()))
+                Ok(Expr::Value(Value::Number(format_float(*f), false).into()))
             }
         }
         SqlParamValue::String(s) => Ok(Expr::Value(Value::SingleQuotedString(s.clone()).into())),
@@ -394,12 +401,23 @@ mod tests {
 
         let mut map = HashMap::new();
         map.insert("min_len".to_string(), SqlParamValue::Float(12.5));
+        map.insert("divisor".to_string(), SqlParamValue::Float(2.0));
+        map.insert("neg_whole".to_string(), SqlParamValue::Float(-3.0));
         let named = SqlOptions {
             policy: SqlPolicy::Restricted,
             params: Some(SqlParams::Named(map)),
         };
-        let out2 = prepare_sql("SELECT * FROM self WHERE length_m >= $min_len", &named).unwrap();
+        let out2 = prepare_sql(
+            "SELECT 1 / $divisor, $neg_whole FROM self WHERE length_m >= $min_len",
+            &named,
+        )
+        .unwrap();
         assert!(out2.contains("12.5"));
+        assert!(out2.contains("1 / 2.0"), "whole float lost decimal: {out2}");
+        assert!(
+            out2.contains("-3.0"),
+            "negative whole float lost decimal: {out2}"
+        );
     }
 
     #[test]

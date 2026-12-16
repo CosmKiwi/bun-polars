@@ -83,6 +83,13 @@ export interface Hash64Options {
 
 export type UnixDateFormat = "yyyymmdd" | "year_month";
 
+export type UnixDateUnit = "auto" | "s" | "ms";
+
+export interface UnixDateOptions {
+  /** Epoch unit override: `"auto"` (default), `"s"`, or `"ms"` (use `"ms"` for 1970–1973 ms timestamps). */
+  unit?: UnixDateUnit;
+}
+
 export interface ToTypedArrayOptions {
   fillNull?: number;
 }

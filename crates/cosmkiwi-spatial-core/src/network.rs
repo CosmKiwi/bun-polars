@@ -14,6 +14,8 @@ use crate::wkb_io::parse_wkb;
 
 const CSR_MAGIC: &[u8; 4] = b"CKGR";
 const CSR_VERSION: u16 = 1;
+const CSR_FLAG_DIRECTED: u16 = 1 << 0;
+const CSR_FLAG_EDGE_IDS: u16 = 1 << 1;
 
 #[derive(Debug, Clone, Copy)]
 pub struct EdgeRecord {
@@ -189,7 +191,7 @@ impl NetworkGraph {
         let mut next_node_id = 0u32;
         let mut edges = Vec::with_capacity(wkbs.len());
 
-        let mut get_or_insert_node = |c: Coord<f64>| -> u32 {
+        let mut get_or_insert_node = |c: Coord<f64>, next_node_id: &mut u32| -> u32 {
             let env = AABB::from_corners(
                 [c.x - search_radius, c.y - search_radius],
                 [c.x + search_radius, c.y + search_radius],
@@ -211,15 +213,27 @@ impl NetworkGraph {
             if let Some((id, _)) = best {
                 id
             } else {
-                let id = next_node_id;
-                next_node_id += 1;
+                let id = *next_node_id;
+                *next_node_id += 1;
                 tree.insert(SnapNode { id, coord: c });
                 id
             }
         };
 
+        let push_disabled_placeholder = |edges: &mut Vec<EdgeRecord>, next_node_id: &mut u32| {
+            let id = *next_node_id;
+            *next_node_id += 1;
+            edges.push(EdgeRecord {
+                from: id,
+                to: id,
+                length_m: 0.0,
+                is_open: false,
+            });
+        };
+
         for (i, opt_wkb) in wkbs.iter().enumerate() {
             let Some(bytes) = opt_wkb else {
+                push_disabled_placeholder(&mut edges, &mut next_node_id);
                 continue;
             };
             let geom = parse_wkb(bytes)?;
@@ -235,10 +249,11 @@ impl NetworkGraph {
                 _ => None,
             };
             let Some((start, end)) = endpoints else {
+                push_disabled_placeholder(&mut edges, &mut next_node_id);
                 continue;
             };
-            let from = get_or_insert_node(start);
-            let to = get_or_insert_node(end);
+            let from = get_or_insert_node(start, &mut next_node_id);
+            let to = get_or_insert_node(end, &mut next_node_id);
             let length_m = geometry_length(&geom, crs);
             edges.push(EdgeRecord {
                 from,
@@ -267,8 +282,10 @@ impl NetworkGraph {
 
         let mut comp_counts = std::collections::HashMap::<usize, u32>::new();
         for e in &self.edges {
-            let root = uf.find(e.from as usize);
-            *comp_counts.entry(root).or_insert(0) += 1;
+            if e.is_open {
+                let root = uf.find(e.from as usize);
+                *comp_counts.entry(root).or_insert(0) += 1;
+            }
         }
 
         // Remap roots to dense 0..K component IDs for clean deterministic output.
@@ -280,6 +297,14 @@ impl NetworkGraph {
         let mut is_isolated = Vec::with_capacity(self.edges.len());
 
         for e in &self.edges {
+            if !e.is_open {
+                let cid = next_id;
+                next_id += 1;
+                component_id.push(cid);
+                component_size.push(0);
+                is_isolated.push(true);
+                continue;
+            }
             let root = uf.find(e.from as usize);
             let cid = *root_to_id.entry(root).or_insert_with(|| {
                 let id = next_id;
@@ -545,7 +570,10 @@ impl NetworkGraph {
         let node_ids: Vec<u32> = path.iter().map(|&n| g[n]).collect();
         let mut edge_indices = Vec::with_capacity(path.len().saturating_sub(1));
         for pair in path.windows(2) {
-            if let Some(edge_ref) = g.edges_connecting(pair[0], pair[1]).next() {
+            if let Some(edge_ref) = g
+                .edges_connecting(pair[0], pair[1])
+                .min_by(|a, b| a.weight().1.total_cmp(&b.weight().1))
+            {
                 edge_indices.push(edge_ref.weight().0 as u32);
             }
         }
@@ -577,20 +605,22 @@ impl NetworkGraph {
         let mut col_idx = vec![0u32; n_edges];
         let mut edge_len = vec![0.0f64; n_edges];
         let mut edge_open = vec![0u8; n_edges];
+        let mut orig_edge_idx = vec![0u32; n_edges];
 
-        for e in &self.edges {
+        for (ei, e) in self.edges.iter().enumerate() {
             let slot = cursor[e.from as usize] as usize;
             cursor[e.from as usize] += 1;
             col_idx[slot] = e.to;
             edge_len[slot] = e.length_m;
             edge_open[slot] = u8::from(e.is_open);
+            orig_edge_idx[slot] = ei as u32;
         }
 
-        let total_size = 4 + 2 + 2 + 4 + 4 + (n_nodes + 1) * 4 + n_edges * (4 + 8 + 1);
+        let total_size = 16 + (n_nodes + 1) * 4 + n_edges * (4 + 8 + 1 + 4);
         let mut buf = Vec::with_capacity(total_size);
         buf.extend_from_slice(CSR_MAGIC);
         buf.extend_from_slice(&CSR_VERSION.to_le_bytes());
-        let flags: u16 = u16::from(self.directed);
+        let flags: u16 = (if self.directed { CSR_FLAG_DIRECTED } else { 0 }) | CSR_FLAG_EDGE_IDS;
         buf.extend_from_slice(&flags.to_le_bytes());
         buf.extend_from_slice(&self.num_nodes.to_le_bytes());
         buf.extend_from_slice(&(n_edges as u32).to_le_bytes());
@@ -605,6 +635,9 @@ impl NetworkGraph {
             buf.extend_from_slice(&len.to_le_bytes());
         }
         buf.extend_from_slice(&edge_open);
+        for &ei in &orig_edge_idx {
+            buf.extend_from_slice(&ei.to_le_bytes());
+        }
         buf
     }
 
@@ -621,7 +654,8 @@ impl NetworkGraph {
             return Err(format!("unsupported CSR version: {version}"));
         }
         let flags = u16::from_le_bytes(bytes[6..8].try_into().unwrap());
-        let directed = (flags & 1) != 0;
+        let directed = (flags & CSR_FLAG_DIRECTED) != 0;
+        let has_edge_ids = (flags & CSR_FLAG_EDGE_IDS) != 0;
         let num_nodes = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
         let num_edges = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
 
@@ -630,8 +664,13 @@ impl NetworkGraph {
             .checked_add(1)
             .and_then(|v| v.checked_mul(4))
             .ok_or_else(|| "CSR num_nodes overflow".to_string())?;
+        let per_edge_bytes = if has_edge_ids {
+            4 + 8 + 1 + 4
+        } else {
+            4 + 8 + 1
+        };
         let edge_bytes = num_edges
-            .checked_mul(4 + 8 + 1)
+            .checked_mul(per_edge_bytes)
             .ok_or_else(|| "CSR num_edges overflow".to_string())?;
         let expected_len = 16usize
             .checked_add(row_ptr_bytes)
@@ -675,23 +714,68 @@ impl NetworkGraph {
             pos += 8;
         }
         let edge_open = &bytes[pos..pos + num_edges];
+        pos += num_edges;
 
-        let mut edges = Vec::with_capacity(num_edges);
-        for u in 0..n_nodes {
-            let start = row_ptr[u] as usize;
-            let end = row_ptr[u + 1] as usize;
-            if end < start || end > num_edges {
-                return Err("corrupt CSR row_ptr".to_string());
+        let edges = if has_edge_ids {
+            let mut orig_edge_idx = Vec::with_capacity(num_edges);
+            let mut seen = vec![false; num_edges];
+            for _ in 0..num_edges {
+                let ei = u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
+                if ei >= num_edges || seen[ei] {
+                    return Err(format!(
+                        "corrupt CSR orig_edge_idx {ei} (out of bounds or duplicate for {num_edges} edges)"
+                    ));
+                }
+                seen[ei] = true;
+                orig_edge_idx.push(ei);
+                pos += 4;
             }
-            for slot in start..end {
-                edges.push(EdgeRecord {
-                    from: u as u32,
-                    to: col_idx[slot],
-                    length_m: edge_len[slot],
-                    is_open: edge_open[slot] != 0,
-                });
+
+            let mut restored = vec![
+                EdgeRecord {
+                    from: 0,
+                    to: 0,
+                    length_m: 0.0,
+                    is_open: false,
+                };
+                num_edges
+            ];
+            for u in 0..n_nodes {
+                let start = row_ptr[u] as usize;
+                let end = row_ptr[u + 1] as usize;
+                if end < start || end > num_edges {
+                    return Err("corrupt CSR row_ptr".to_string());
+                }
+                for slot in start..end {
+                    let orig = orig_edge_idx[slot];
+                    restored[orig] = EdgeRecord {
+                        from: u as u32,
+                        to: col_idx[slot],
+                        length_m: edge_len[slot],
+                        is_open: edge_open[slot] != 0,
+                    };
+                }
             }
-        }
+            restored
+        } else {
+            let mut restored = Vec::with_capacity(num_edges);
+            for u in 0..n_nodes {
+                let start = row_ptr[u] as usize;
+                let end = row_ptr[u + 1] as usize;
+                if end < start || end > num_edges {
+                    return Err("corrupt CSR row_ptr".to_string());
+                }
+                for slot in start..end {
+                    restored.push(EdgeRecord {
+                        from: u as u32,
+                        to: col_idx[slot],
+                        length_m: edge_len[slot],
+                        is_open: edge_open[slot] != 0,
+                    });
+                }
+            }
+            restored
+        };
 
         Ok(Self {
             directed,
@@ -841,5 +925,95 @@ mod tests {
             mutated[idx] ^= ((state >> 32) & 0xFF) as u8;
             let _ = NetworkGraph::from_csr_bytes(&mutated);
         }
+    }
+
+    #[test]
+    fn csr_roundtrip_preserves_original_edge_order() {
+        // Unsorted `from` nodes: edge 0 is 2->3, edge 1 is 0->1, edge 2 is 1->2
+        let net = NetworkGraph::from_edges(
+            &[2, 0, 1],
+            &[3, 1, 2],
+            &[30.0, 10.0, 20.0],
+            Some(&[true, true, true]),
+            true,
+        )
+        .unwrap();
+
+        let csr = net.to_csr_bytes();
+        let restored = NetworkGraph::from_csr_bytes(&csr).unwrap();
+
+        assert_eq!(restored.edges.len(), 3);
+        assert_eq!(restored.edges[0].from, 2);
+        assert_eq!(restored.edges[0].to, 3);
+        assert_eq!(restored.edges[1].from, 0);
+        assert_eq!(restored.edges[1].to, 1);
+        assert_eq!(restored.edges[2].from, 1);
+        assert_eq!(restored.edges[2].to, 2);
+
+        let sp = restored.shortest_path(0, 3).unwrap();
+        assert_eq!(sp.edge_indices, vec![1, 2, 0]);
+    }
+
+    #[test]
+    fn from_wkb_preserves_row_alignment_with_nulls_and_points() {
+        let l1 = encode_wkb(&Geometry::LineString(LineString::from(vec![
+            (0.0, 0.0),
+            (10.0, 0.0),
+        ])));
+        let pt = encode_wkb(&Geometry::Point(Point::new(5.0, 5.0)));
+        let l2 = encode_wkb(&Geometry::LineString(LineString::from(vec![
+            (10.0, 0.0),
+            (20.0, 0.0),
+        ])));
+
+        let net = NetworkGraph::from_wkb_snapped(
+            &[
+                None,
+                Some(l1.as_slice()),
+                Some(pt.as_slice()),
+                Some(l2.as_slice()),
+            ],
+            0.5,
+            CrsMode::Projected,
+            None,
+            true,
+        )
+        .unwrap();
+
+        assert_eq!(net.edges.len(), 4);
+        assert!(!net.edges[0].is_open);
+        assert!(net.edges[1].is_open);
+        assert!(!net.edges[2].is_open);
+        assert!(net.edges[3].is_open);
+
+        // accumulate_flow must succeed with 4-element demand matching original row count
+        let flow = net
+            .accumulate_flow(&[0.0, 5.0, 0.0, 3.0], CycleHandling::Error)
+            .unwrap();
+        assert_eq!(flow.cumulative_demand, vec![0.0, 5.0, 0.0, 8.0]);
+    }
+
+    #[test]
+    fn connected_components_excludes_closed_edges_from_open_component_size() {
+        // Edge 0 (0->1) is open; edge 1 (0->2) is closed.
+        // Edge 0 should be isolated (size 1), not inflated to 2 by closed edge 1.
+        let net =
+            NetworkGraph::from_edges(&[0, 0], &[1, 2], &[10.0, 20.0], Some(&[true, false]), false)
+                .unwrap();
+
+        let comps = net.connected_components();
+        assert_eq!(comps.component_size, vec![1, 0]);
+        assert_eq!(comps.is_isolated, vec![true, true]);
+        assert_ne!(comps.component_id[0], comps.component_id[1]);
+    }
+
+    #[test]
+    fn shortest_path_selects_min_cost_among_parallel_edges() {
+        // Two parallel edges 0 -> 1: edge 0 costs 100.0, edge 1 costs 5.0
+        let net = NetworkGraph::from_edges(&[0, 0], &[1, 1], &[100.0, 5.0], None, true).unwrap();
+
+        let sp = net.shortest_path(0, 1).unwrap();
+        assert_eq!(sp.edge_indices, vec![1]);
+        assert!((sp.total_cost - 5.0).abs() < 1e-9);
     }
 }

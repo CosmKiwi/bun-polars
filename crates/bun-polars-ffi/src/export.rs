@@ -166,6 +166,18 @@ pub fn export_typed_array(
             f64,
             opts.fill_null
         ),
+        DataType::Date => export_numeric_ca!(
+            series.date().map_err(|e| e.to_string())?.physical(),
+            "i32",
+            i32,
+            opts.fill_null
+        ),
+        DataType::Datetime(_, _) => export_numeric_ca!(
+            series.datetime().map_err(|e| e.to_string())?.physical(),
+            "i64",
+            i64,
+            opts.fill_null
+        ),
         DataType::Boolean => {
             let ca = series.bool().map_err(|e| e.to_string())?;
             let len = ca.len();
