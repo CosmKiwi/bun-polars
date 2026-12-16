@@ -10,6 +10,7 @@ import {
   getNativeLib,
   readOwnedBytes,
   readOwnedString,
+  scalarU64Scratch,
   toOwnedArrayBuffer,
 } from "./ffi.js";
 import { NativeHandle } from "./handle.js";
@@ -317,6 +318,13 @@ function appendColumnInput(dfHandle: bigint, name: string, input: ColumnInput): 
   throw new Error(`Unsupported element type in column "${name}"`);
 }
 
+const triVertsPtr = new BigUint64Array(1);
+const triVertsLen = new BigUint64Array(1);
+const triIdxPtr = new BigUint64Array(1);
+const triIdxLen = new BigUint64Array(1);
+const triOffPtr = new BigUint64Array(1);
+const triOffLen = new BigUint64Array(1);
+
 export class DataFrame extends NativeHandle {
   #cachedHeight: number | null = null;
   #cachedSchemaFields: SchemaField[] | null = null;
@@ -443,10 +451,9 @@ export class DataFrame extends NativeHandle {
       return this.#cachedHeight;
     }
     const lib = getNativeLib();
-    const outHeight = new BigUint64Array(1);
-    const status = lib.symbols.bp_df_height(h, ptr(outHeight));
+    const status = lib.symbols.bp_df_height(h, ptr(scalarU64Scratch));
     checkStatus(status, "DataFrame.height");
-    this.#cachedHeight = Number(outHeight[0]);
+    this.#cachedHeight = Number(scalarU64Scratch[0]);
     return this.#cachedHeight;
   }
 
@@ -638,36 +645,29 @@ export class DataFrame extends NativeHandle {
   }
 
   /**
-   * Triangulates WKB polygons in parallel via `earcutr` in Rust, returning flat
+   * Triangulates WKB polygons in parallel via `geo` (`earcut`) in Rust, returning flat
    * `{ vertices: Float64Array, indices: Uint32Array, featureOffsets: Uint32Array }` buffers.
    */
   triangulatePolygons(geomCol: string): TriangulationBuffers {
     const lib = getNativeLib();
     const geomBytes = encodeUtf8(geomCol);
 
-    const outVertsPtr = new BigUint64Array(1);
-    const outVertsLen = new BigUint64Array(1);
-    const outIdxPtr = new BigUint64Array(1);
-    const outIdxLen = new BigUint64Array(1);
-    const outOffPtr = new BigUint64Array(1);
-    const outOffLen = new BigUint64Array(1);
-
     const status = lib.symbols.bp_df_triangulate_polygons(
       this.handle,
       bufPtr(geomBytes),
-      BigInt(geomBytes.byteLength),
-      ptr(outVertsPtr),
-      ptr(outVertsLen),
-      ptr(outIdxPtr),
-      ptr(outIdxLen),
-      ptr(outOffPtr),
-      ptr(outOffLen),
+      geomBytes.byteLength,
+      ptr(triVertsPtr),
+      ptr(triVertsLen),
+      ptr(triIdxPtr),
+      ptr(triIdxLen),
+      ptr(triOffPtr),
+      ptr(triOffLen),
     );
     checkStatus(status, "DataFrame.triangulatePolygons");
 
-    const vertsBytes = copyAndFreeBytes(outVertsPtr, outVertsLen);
-    const idxBytes = copyAndFreeBytes(outIdxPtr, outIdxLen);
-    const offBytes = copyAndFreeBytes(outOffPtr, outOffLen);
+    const vertsBytes = copyAndFreeBytes(triVertsPtr, triVertsLen);
+    const idxBytes = copyAndFreeBytes(triIdxPtr, triIdxLen);
+    const offBytes = copyAndFreeBytes(triOffPtr, triOffLen);
 
     return {
       vertices: new Float64Array(toOwnedArrayBuffer(vertsBytes)),

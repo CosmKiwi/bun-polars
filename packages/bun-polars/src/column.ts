@@ -3,7 +3,7 @@ import {
   bufPtr,
   checkStatus,
   copyAndFreeBytes,
-  decodeUtf8,
+  copyAndFreeString,
   encodeJson,
   encodeUtf8,
   getNativeLib,
@@ -60,6 +60,16 @@ function wrapTypedBytes(dtype: string, bytes: Uint8Array): NumericTypedArray {
   }
 }
 
+// Reusable scratch out-slots for synchronous column extraction FFI calls.
+const colMetaPtr = new BigUint64Array(1);
+const colMetaLen = new BigUint64Array(1);
+const colOffsetsPtr = new BigUint64Array(1);
+const colOffsetsLen = new BigUint64Array(1);
+const colDataPtr = new BigUint64Array(1);
+const colDataLen = new BigUint64Array(1);
+const colValPtr = new BigUint64Array(1);
+const colValLen = new BigUint64Array(1);
+
 /**
  * Column accessor bound to a live `DataFrame`.
  * Does not hold an independent native handle; valid while its parent `DataFrame` is alive.
@@ -85,33 +95,26 @@ export class Column {
     const nameBytes = encodeUtf8(this.name);
     const optsBytes = encodeJson(opts);
 
-    const outMetaPtr = new BigUint64Array(1);
-    const outMetaLen = new BigUint64Array(1);
-    const outDataPtr = new BigUint64Array(1);
-    const outDataLen = new BigUint64Array(1);
-    const outValPtr = new BigUint64Array(1);
-    const outValLen = new BigUint64Array(1);
-
     const status = lib.symbols.bp_df_col_to_typed_array(
       dfHandle,
       bufPtr(nameBytes),
-      BigInt(nameBytes.byteLength),
+      nameBytes.byteLength,
       bufPtr(optsBytes),
-      BigInt(optsBytes.byteLength),
-      ptr(outMetaPtr),
-      ptr(outMetaLen),
-      ptr(outDataPtr),
-      ptr(outDataLen),
-      ptr(outValPtr),
-      ptr(outValLen),
+      optsBytes.byteLength,
+      ptr(colMetaPtr),
+      ptr(colMetaLen),
+      ptr(colDataPtr),
+      ptr(colDataLen),
+      ptr(colValPtr),
+      ptr(colValLen),
     );
     checkStatus(status, `Column("${this.name}").toTypedArray`);
 
-    const metaBytes = copyAndFreeBytes(outMetaPtr, outMetaLen);
-    const dataBytes = copyAndFreeBytes(outDataPtr, outDataLen);
-    const valBytes = copyAndFreeBytes(outValPtr, outValLen);
+    const metaJson = copyAndFreeString(colMetaPtr, colMetaLen);
+    const dataBytes = copyAndFreeBytes(colDataPtr, colDataLen);
+    const valBytes = copyAndFreeBytes(colValPtr, colValLen);
 
-    const meta = JSON.parse(decodeUtf8(metaBytes)) as TypedArrayMetaJson;
+    const meta = JSON.parse(metaJson) as TypedArrayMetaJson;
     const result: TypedArrayResult = {
       dtype: meta.dtype,
       data: wrapTypedBytes(meta.dtype, dataBytes),
@@ -131,36 +134,27 @@ export class Column {
     const dfHandle = this.#getHandle();
     const nameBytes = encodeUtf8(this.name);
 
-    const outMetaPtr = new BigUint64Array(1);
-    const outMetaLen = new BigUint64Array(1);
-    const outOffsetsPtr = new BigUint64Array(1);
-    const outOffsetsLen = new BigUint64Array(1);
-    const outDataPtr = new BigUint64Array(1);
-    const outDataLen = new BigUint64Array(1);
-    const outValPtr = new BigUint64Array(1);
-    const outValLen = new BigUint64Array(1);
-
     const status = lib.symbols.bp_df_col_to_binary_buffers(
       dfHandle,
       bufPtr(nameBytes),
-      BigInt(nameBytes.byteLength),
-      ptr(outMetaPtr),
-      ptr(outMetaLen),
-      ptr(outOffsetsPtr),
-      ptr(outOffsetsLen),
-      ptr(outDataPtr),
-      ptr(outDataLen),
-      ptr(outValPtr),
-      ptr(outValLen),
+      nameBytes.byteLength,
+      ptr(colMetaPtr),
+      ptr(colMetaLen),
+      ptr(colOffsetsPtr),
+      ptr(colOffsetsLen),
+      ptr(colDataPtr),
+      ptr(colDataLen),
+      ptr(colValPtr),
+      ptr(colValLen),
     );
     checkStatus(status, `Column("${this.name}").toBinaryBuffers`);
 
-    const metaBytes = copyAndFreeBytes(outMetaPtr, outMetaLen);
-    const offsetsBytes = copyAndFreeBytes(outOffsetsPtr, outOffsetsLen);
-    const dataBytes = copyAndFreeBytes(outDataPtr, outDataLen);
-    const valBytes = copyAndFreeBytes(outValPtr, outValLen);
+    const metaJson = copyAndFreeString(colMetaPtr, colMetaLen);
+    const offsetsBytes = copyAndFreeBytes(colOffsetsPtr, colOffsetsLen);
+    const dataBytes = copyAndFreeBytes(colDataPtr, colDataLen);
+    const valBytes = copyAndFreeBytes(colValPtr, colValLen);
 
-    const meta = JSON.parse(decodeUtf8(metaBytes)) as BinaryBuffersMetaJson;
+    const meta = JSON.parse(metaJson) as BinaryBuffersMetaJson;
     const offsetsBuf = toOwnedArrayBuffer(offsetsBytes);
     const offsets =
       meta.offsetWidth === 8

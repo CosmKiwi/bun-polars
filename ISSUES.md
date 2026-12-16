@@ -143,3 +143,11 @@ Verified bugs, performance/memory inefficiencies, and documentation/packaging al
 - [x] **27. Zero-allocation R-Tree internal iteration (`locate_in_envelope_intersecting_int`) & redundant sort cleanup**
   - **Location:** `crates/cosmkiwi-spatial-core/src/spatial_index.rs`, `network.rs`, `clipping.rs`
   - **Resolution:** Switched `SpatialIndex::lookup_point`, `SpatialIndex::candidates_in_envelope`, and `NetworkGraph::from_wkb_snapped` to stack-based `locate_in_envelope_intersecting_int` with `ControlFlow::Break` early exit (eliminating per-point `Vec` heap allocations), and removed the redundant `candidates.sort_unstable()` in `clipping.rs`. *(Note: `rstar/rayon` / `RTree::bulk_load_parallel` is on `rstar` master and not yet released in `0.14.0` on crates.io — enable once published.)*
+
+---
+
+## P1 (New) — Upstream `bun:ffi` Audit Findings
+
+- [x] **28. `bun:ffi` zero-copy `CString` decode, 64-bit `bigint` pointers, reusable scratch out-slots, and unboxed `u64` lengths**
+  - **Location:** `packages/bun-polars/src/ffi.ts`, `column.ts`, `data-frame.ts`
+  - **Resolution:** Added `copyAndFreeString()` using `new CString(rawPtr, 0, len).toString()` (eliminating intermediate `Uint8Array` copies on string/JSON returns), kept native pointers as full 64-bit `bigint` (safe under ARM64 TBI / 5-level paging), reused module-level `BigUint64Array` scratch slots (with a dedicated pair for `readLastError()`), and dropped `BigInt(...)` boxing on length arguments while staying compatible with Bun `>= 1.2.0`.
