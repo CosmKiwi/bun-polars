@@ -120,8 +120,7 @@ fn allocate_single_line(
         return Vec::new();
     };
     let env = AABB::from_corners([rect.min().x, rect.min().y], [rect.max().x, rect.max().y]);
-    let mut candidates = index.candidates_in_envelope(env);
-    candidates.sort_unstable();
+    let candidates = index.candidates_in_envelope(env);
 
     if candidates.is_empty() {
         return if opts.include_unallocated {

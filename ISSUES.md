@@ -135,3 +135,11 @@ Verified bugs, performance/memory inefficiencies, and documentation/packaging al
 - [x] **26. Run `shortest_path_with_costs()` on `CachedCsrAdjacency` & drop `petgraph` (+ `indexmap` / `fixedbitset`)**
   - **Location:** `Cargo.toml`, `crates/cosmkiwi-spatial-core/Cargo.toml`, `crates/cosmkiwi-spatial-core/src/network.rs`
   - **Resolution:** Replaced per-call `petgraph::DiGraph` + `astar` with flat-array Dijkstra directly over `self.adjacency()` (`OnceLock<CachedCsrAdjacency>`), replaced `petgraph::unionfind::UnionFind` with a compact path-compressed `UnionFind`, removed `petgraph` from `Cargo.toml` / `Cargo.lock`, and added Tarjan's CSR `bridges()` / `articulationPoints()` to `ROADMAP.md` (`0.3.x`).
+
+---
+
+## P1 (New) — Upstream `rstar` `0.14.0` Audit Findings
+
+- [x] **27. Zero-allocation R-Tree internal iteration (`locate_in_envelope_intersecting_int`) & redundant sort cleanup**
+  - **Location:** `crates/cosmkiwi-spatial-core/src/spatial_index.rs`, `network.rs`, `clipping.rs`
+  - **Resolution:** Switched `SpatialIndex::lookup_point`, `SpatialIndex::candidates_in_envelope`, and `NetworkGraph::from_wkb_snapped` to stack-based `locate_in_envelope_intersecting_int` with `ControlFlow::Break` early exit (eliminating per-point `Vec` heap allocations), and removed the redundant `candidates.sort_unstable()` in `clipping.rs`. *(Note: `rstar/rayon` / `RTree::bulk_load_parallel` is on `rstar` master and not yet released in `0.14.0` on crates.io — enable once published.)*

@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, VecDeque};
+use std::ops::ControlFlow;
 use std::sync::OnceLock;
 
 use geo::{Coord, Distance, Euclidean, Geometry, Haversine, Point};
@@ -244,7 +245,7 @@ impl NetworkGraph {
                 [c.x + search_radius, c.y + search_radius],
             );
             let mut best: Option<(u32, f64)> = None;
-            for cand in tree.locate_in_envelope_intersecting(env) {
+            let _ = tree.locate_in_envelope_intersecting_int(env, |cand| {
                 let d = match crs {
                     CrsMode::Projected => {
                         Euclidean.distance(Point::from(c), Point::from(cand.coord))
@@ -256,7 +257,8 @@ impl NetworkGraph {
                 if d <= tol_m && best.is_none_or(|(_, bd)| d < bd) {
                     best = Some((cand.id, d));
                 }
-            }
+                ControlFlow::<()>::Continue(())
+            });
             if let Some((id, _)) = best {
                 id
             } else {
