@@ -1,6 +1,6 @@
 # Roadmap
 
-This document tracks shipped milestones (`0.1.x` → `0.2.2`) and planned work for `@cosmkiwi/bun-polars` and `@cosmkiwi/edge-spatial-wasm`. With `0.2.0`–`0.2.2` production hardening, upstream audits, and core DX complete, the next milestone (`0.2.x`) focuses on **exploratory/AI-native DX, spatial completeness, columnar ingestion parity, and data profiling/contracts**.
+This document tracks shipped milestones (`0.1.x` → `0.2.3`) and planned work for `@cosmkiwi/bun-polars` and `@cosmkiwi/edge-spatial-wasm`. With `0.2.0`–`0.2.3` production hardening, upstream audits, and exploratory/AI-native DX complete, the next milestones (`0.2.x`) focus on **data profiling & contracts, Polars 2.2 SQL/streaming parity, and spatial completeness**.
 
 ---
 
@@ -66,16 +66,22 @@ Resolved all 28 findings from the internal and upstream dependency audits (`pola
 
 ---
 
-## `0.2.x` — Spatial Completeness & SQL Ergonomics (Next)
+## `0.2.3` — Exploratory & AI-Native DX (Shipped)
 
-- **Exploratory & AI-Native DX (Discovery Alongside Bulk Columnar Speed):**
-  - *Small-result inspection helpers* (building on existing `df.row(index)` and `df.rows(offset?, len?)`, while keeping `toColumnar()` as the bulk hot path):
-    - `df.toRows({ offset?, limit?, jsonSafe? })` — ergonomic options-object alias for materializing small/aggregated summaries (`console.table(df.toRows({ limit: 20 }))`), with JSON-safe normalization of `Date`/`Datetime` and `BigInt` (`Int64`/`UInt64`) values for MCP/HTTP payloads and headless table renderers.
-    - `df.show(limit?)`, `df.toString()`, and `Bun.inspect.custom` — Polars-style aligned ASCII table preview (shape, column names, dtypes, first `N` rows) for immediate REPL/terminal feedback.
-    - Uniform scalar access (`col.get(i)`) across numeric, boolean, string, and binary columns so generic inspection loops don't have to branch between `StringView.get(i)` and `{ data, validity }.data[i]` (pure TS wrappers, zero Rust FFI changes).
-  - *Generated interactive `help()` & structured metadata:*
-    - `help(topic?)` / `df.help(method?)` / `lf.help(method?)` (with optional `{ format: "json" }` for AI agents and tooling), generated from the same TypeScript/JSDoc source of truth as `dist/*.d.ts` and `llms.txt` to avoid doc drift.
-  - *Docs:* Expand the **"Inspecting Results"** table in `docs/tabular-and-sql.md` with `df.toRows()` / `df.show()` once shipped.
+Added zero-Rust-risk exploratory inspection, REPL formatting, uniform scalar access, and AST-generated API discovery while keeping `toColumnar()` as the bulk hot path:
+
+- **JSON-Safe `df.toRows({ offset?, limit?, jsonSafe? })`:** Slices `offset`/`limit` in Rust before extracting columns and defaults to `jsonSafe: true` (`Int64`/`UInt64` → exact decimal strings, `Date`/`Datetime` → UTC ISO-8601, `NaN`/`±Infinity` → `null`, `Binary` → `<Binary N bytes>` preview) with `{ jsonSafe: false }` for raw `bigint` / owned `Uint8Array` copies.
+- **Shared Polars-Style REPL Formatter (`format.ts`):** `df.toString(opts?)` (pure), `df.show(limit?, opts?)` (prints & returns `this`), and `Bun.inspect(df)` (`Symbol.for("nodejs.util.inspect.custom")`) slicing head/tail rows on demand with UTF-8 truncation and safe `DataFrame [disposed]` handling.
+- **Uniform Scalar Access & Typed Extractors:** `col.get(i)` (O(1) Rust slice, negative indexing, strict null distinction, owned `Uint8Array` copies) plus `df.getStringView()`, `df.getBinaryView()`, and `df.getTypedArray()` with strict `TypeError` dtype validation.
+- **AST-Generated Interactive `help()`:** `help(topic?, { format?: "text" | "json" })`, `df.help()`, and `lf.help()` returning versioned JSON metadata (`v1.0`, 82 items) generated directly from TypeScript/JSDoc via `bun run docs:llms` — works deterministically without loading the native binary.
+- **Docs & CI:** Expanded **"Inspecting Results"** in `docs/tabular-and-sql.md`, added `README.md` Quickstart installation, synced `v0.2.2` benchmarks (`~441 KB` raw `.wasm`), and split CI change detection to skip cross-platform Rust builds on docs/script-only PRs.
+
+---
+
+## `0.2.x` — Profiling, Streaming & Spatial Completeness (Next)
+
+- **Opt-In Local AX Call-Trace Logging (`BUN_POLARS_TRACE`):**
+  - Strictly opt-in, off-by-default append-only JSONL trace (`BUN_POLARS_TRACE=path/to/trace.jsonl`, single boolean check when disabled) recording only `{ ts, fn, topic?, ok, err?, ms }` (zero row values, arguments, or file paths) to empirically measure proactive vs. reactive `help()` usage and agent error recovery.
 - **Spatial Proximity, Centroids & Geometry Prep (`cosmkiwi-spatial-core`, native + `wasm32`):**
   - Zero new crate dependencies (`geo`, `rstar`, `wkb_io`), compiling cleanly to both multi-threaded native `bun:ffi` (`rayon`) and single-threaded `wasm32`:
     - `mode: "dominant"` on line-to-polygon allocation (1:1 highest-share `poly_id` per `row_idx`, plus mixed `Point` + `LineString` WKB support alongside `weights` and `clipped`).
@@ -89,7 +95,6 @@ Resolved all 28 findings from the internal and upstream dependency audits (`pola
   - Expand `withUnixDate()` to handle mixed numeric epoch-ms (including `0`), numeric strings, ISO-8601 strings, and nulls/blanks across `YYYYMMDD` (`UInt32` & `Utf8`), `(year << 4) | month` (`UInt16`), and `year`-only (`UInt16`).
   - Add packed binary & UTF-8 column ingestion (`{ offsets: Uint32Array, data: Uint8Array, validity?: Uint8Array, isUtf8?: boolean }`) to `DataFrame.fromColumns()` for zero-row-object WKB and large-text ingestion.
   - Add file-backed `LazyFrame.scanNdjson(path)` (`LazyJsonLineReader`, zero new features).
-  - Add typed column-extractor shortcuts (e.g. `df.getStringView(name)`, `df.getBinaryView(name)`, and typed numeric accessors) to reduce manual casts when extracting columnar buffers.
 - **Polars 2.2 SQL Enhancements (`COPY TO`, `PIVOT`, Native `QueryParams`, Views/Macros):**
   - Adopt Polars 2.2's native `SQLContext::execute_with_params()` (`QueryParams::Positional` / `QueryParams::Named`) for zero-reparse bind parameters and `?` placeholder support.
   - Contract tests for `COPY (...) TO`, `PIVOT`, SQL views/macros, and time-series `DATE_TRUNC` + `INTERVAL` / YoY window queries.
@@ -110,7 +115,7 @@ Resolved all 28 findings from the internal and upstream dependency audits (`pola
 - **Parquet Row-Group & Slice Sharding:**
   - Expose `slice` / row-group range options on `scanParquet()` to support horizontal sharding across Bun `Worker` threads or multi-node workers, exchanging partial aggregates via Arrow IPC (`toIpc()` / `readIpc()`).
 - **Extended Spatial & Graph Capabilities:**
-  - GeoParquet metadata / CRS preservation and polygon-to-polygon spatial joins / overlay operations.
+  - GeoParquet metadata / CRS preservation, cloud-native static catalog interop (GeoParquet + STAC JSON + column docs from `df.profile()` & `geometryBounds()`), and polygon-to-polygon spatial joins / overlay operations.
   - Pure-Rust raster/DEM contour polygonization (`contoursFromGrid` via marching squares, native + `wasm32`, zero GDAL) converting flat elevation grids into WKB contour/inundation polygons ready for `SpatialIndex`, `simplify()`, and `triangulatePolygons()`.
   - Local OpenStreetMap `.osm.pbf` reader (`readOsmPbf` / `scanOsmPbf` via pure-Rust `osmpbf`) producing Polars DataFrames of nodes and routable edges with WKB geometries that feed directly into `SpatialIndex` (`rstar`) and `NetworkGraph` (native CSR).
   - Tarjan's single-point-of-failure analysis (`bridges()` / `articulationPoints()`) directly over cached CSR adjacency (native + `wasm32`, zero extra dependencies) for identifying critical pipes, cables, and junctions.

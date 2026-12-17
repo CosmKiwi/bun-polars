@@ -121,15 +121,31 @@ jobs:
           bun test scripts/
           bun run benchmarks:verify-report
 
-  cross-platform-ffi:
-    name: Bun FFI tests (${{ matrix.os }})
+  windows-ffi:
+    name: Bun FFI tests (windows-latest)
     needs: changes
     if: needs.changes.outputs.native == 'true' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Build bun-polars-ffi
+        run: cargo build -p bun-polars-ffi
+
+      - name: Run Bun FFI contract & integration tests
+        run: bun test packages/bun-polars/test
+
+  macos-ffi:
+    name: Bun FFI tests (macos-latest)
+    needs: changes
+    if: needs.changes.outputs.native == 'true' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
 
