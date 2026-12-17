@@ -80,7 +80,7 @@ for (const pkg of allPackages) {
 const SMOKE_SCRIPT = `
 import fs from "node:fs";
 import path from "node:path";
-import { DataFrame, LazyFrame, NetworkGraph } from "@cosmkiwi/bun-polars";
+import { DataFrame, LazyFrame, NetworkGraph, help } from "@cosmkiwi/bun-polars";
 import {
   initSync,
   NetworkGraph as WasmNetworkGraph,
@@ -165,6 +165,14 @@ const polyWkb = (() => {
 using spWasm = WasmSpatialIndex.fromWkb(["p0"], polyWkb, new Uint32Array([0, polyWkb.byteLength]));
 const hits = JSON.parse(spWasm.queryPointsJson(new Float64Array([5]), new Float64Array([5])));
 if (hits[0] !== "p0") throw new Error(\`Expected p0 hit, got \${hits[0]}\`);
+
+// 0.2.3 Exploratory & AI-Native DX checks
+const safeRows = df.toRows({ limit: 2 });
+if (safeRows.length !== 2 || safeRows[0].id !== 1) throw new Error("df.toRows() check failed");
+if (df.getColumn("grp").get(-1) !== "b") throw new Error("col.get(-1) check failed");
+if (!df.toString().includes("shape: (4, 3)")) throw new Error("df.toString() check failed");
+const helpRes = help("toRows", { format: "json" });
+if (helpRes.version !== "1.0" || helpRes.items.length === 0) throw new Error("help() JSON check failed");
 
 console.log(JSON.stringify({
   ok: true,
