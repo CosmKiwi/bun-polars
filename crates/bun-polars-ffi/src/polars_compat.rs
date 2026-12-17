@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use polars::polars_utils::compression::{GzipLevel, ZstdLevel};
 use polars::prelude::*;
-use polars::sql::SQLContext;
+use polars::sql::{QueryParams, SQLContext};
 use serde::{Deserialize, Serialize};
 
 /// Returns the resolved `polars` crate version captured at build time.
@@ -297,13 +297,49 @@ pub fn sql_execute(
     )
 }
 
+fn param_value_to_scalar(val: &crate::sql_policy::SqlParamValue) -> Result<Scalar, String> {
+    use crate::sql_policy::SqlParamValue;
+    match val {
+        SqlParamValue::Null => Ok(Scalar::null(DataType::Null)),
+        SqlParamValue::Bool(b) => Ok(Scalar::from(*b)),
+        SqlParamValue::Int(n) => Ok(Scalar::from(*n)),
+        SqlParamValue::Float(f) => {
+            if !f.is_finite() {
+                return Err(format!("SQL bind parameter float must be finite, got {f}"));
+            }
+            Ok(Scalar::from(*f))
+        }
+        SqlParamValue::String(s) => Ok(Scalar::from(PlSmallStr::from_str(s))),
+    }
+}
+
+fn to_polars_query_params(params: &crate::sql_policy::SqlParams) -> Result<QueryParams, String> {
+    use crate::sql_policy::SqlParams;
+    match params {
+        SqlParams::Positional(values) => {
+            let mut scalars = Vec::with_capacity(values.len());
+            for v in values {
+                scalars.push(param_value_to_scalar(v)?);
+            }
+            Ok(QueryParams::Positional(scalars))
+        }
+        SqlParams::Named(map) => {
+            let mut out = PlHashMap::with_capacity(map.len());
+            for (k, v) in map {
+                out.insert(PlSmallStr::from_str(k), param_value_to_scalar(v)?);
+            }
+            Ok(QueryParams::Named(out))
+        }
+    }
+}
+
 pub fn sql_execute_with_opts(
     self_lf: Option<LazyFrame>,
     named_tables: Vec<(String, LazyFrame)>,
     query: &str,
     opts: &crate::sql_policy::SqlOptions,
 ) -> Result<LazyFrame, String> {
-    let prepared = crate::sql_policy::prepare_sql(query, opts)?;
+    let prepared = crate::sql_policy::prepare_sql_for_execution(query, opts)?;
     let mut ctx = SQLContext::new();
     if opts.policy == crate::sql_policy::SqlPolicy::Restricted {
         ctx = ctx.with_file_reads(false).with_file_writes(false);
@@ -314,7 +350,13 @@ pub fn sql_execute_with_opts(
     for (name, lf) in named_tables {
         ctx.register(&name, lf);
     }
-    ctx.execute(&prepared).map_err(|e| e.to_string())
+    if let Some(params) = &opts.params {
+        let qp = to_polars_query_params(params)?;
+        ctx.execute_with_params(&prepared, &qp)
+            .map_err(|e| e.to_string())
+    } else {
+        ctx.execute(&prepared).map_err(|e| e.to_string())
+    }
 }
 
 pub fn schema_fields(df: &DataFrame) -> Vec<SchemaField> {
