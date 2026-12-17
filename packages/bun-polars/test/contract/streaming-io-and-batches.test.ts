@@ -110,4 +110,80 @@ describe("Phase 2 Sub-milestones 5 & 6: scanNdjson, sinkCsv, sinkNdjson, and out
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  test("LazyFrame.iterBatches() adversarial lifecycle: rapid early-break shutdown, parent dispose, interleaved generators, manual batch dispose, and mid-stream SQL error", () => {
+    const before = liveHandleCount();
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bp-batches-adv-"));
+    try {
+      const pqPath = path.join(tmpDir, "big.parquet");
+      const n = 20_000;
+      {
+        using df = DataFrame.fromColumns({
+          id: new Int32Array(Array.from({ length: n }, (_, i) => i)),
+          raw: Array.from({ length: n }, (_, i) => (i === 15_000 ? "NOT_AN_INT" : String(i))),
+        });
+        df.writeParquet(pqPath, { rowGroupSize: 2_000 });
+      }
+
+      // 1. 20x rapid early-break streams -> verifies worker threads shut down cleanly every time
+      {
+        using lf = LazyFrame.scanParquet(pqPath);
+        for (let iter = 0; iter < 20; iter++) {
+          for (const batch of lf.iterBatches({ batchSize: 1_000 })) {
+            expect(batch.height).toBeGreaterThan(0);
+            break;
+          }
+        }
+      }
+      expect(liveHandleCount()).toBe(before);
+
+      // 2. Disposing parent LazyFrame mid-stream + manual batch.dispose() inside loop body
+      {
+        const lf = LazyFrame.scanParquet(pqPath);
+        const gen = lf.iterBatches({ batchSize: 2_000 });
+        const first = gen.next();
+        expect(first.done).toBe(false);
+        expect(first.value!.height).toBeGreaterThan(0);
+        first.value!.dispose(); // manual dispose; generator's next/finally double-dispose must be a no-op
+        lf.dispose(); // dispose parent while stream is still live!
+
+        const second = gen.next();
+        expect(second.done).toBe(false);
+        expect(second.value!.height).toBeGreaterThan(0);
+        gen.return(); // early close via generator.return()
+      }
+      expect(liveHandleCount()).toBe(before);
+
+      // 3. Interleaved concurrent generators stepping out of order
+      {
+        using lf = LazyFrame.scanParquet(pqPath);
+        const g1 = lf.iterBatches({ batchSize: 2_000 });
+        const g2 = lf.iterBatches({ batchSize: 2_000 });
+        try {
+          expect(g1.next().done).toBe(false);
+          expect(g2.next().done).toBe(false);
+          g1.return();
+          expect(g2.next().done).toBe(false);
+        } finally {
+          g1.return();
+          g2.return();
+        }
+      }
+      expect(liveHandleCount()).toBe(before);
+
+      // 4. Mid-stream native SQL error (CAST failure on row 15,000) propagates cleanly with zero handle leaks
+      {
+        using lf = LazyFrame.scanParquet(pqPath);
+        using badSql = lf.sql("SELECT CAST(raw AS INTEGER) AS num FROM self");
+        expect(() => {
+          for (const _batch of badSql.iterBatches({ batchSize: 2_000 })) {
+            // consume until native cast fails
+          }
+        }).toThrow();
+      }
+      expect(liveHandleCount()).toBe(before);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

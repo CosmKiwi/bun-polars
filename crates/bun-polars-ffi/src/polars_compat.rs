@@ -351,8 +351,19 @@ pub fn open_batch_stream(lf: LazyFrame, opts: &IterBatchesOpts) -> Result<BatchS
         .map_err(|e| e.to_string())?;
 
     let worker = std::thread::spawn(move || {
-        if let Err(e) = ldf.collect_with_engine(engine) {
-            let _ = err_send.send(Err(e.to_string()));
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ldf.collect_with_engine(engine)
+        }));
+        match outcome {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => {
+                let _ = err_send.send(Err(e.to_string()));
+            }
+            Err(_) => {
+                let _ = err_send.send(Err(
+                    "Polars streaming worker panicked during iterBatches".to_string()
+                ));
+            }
         }
     });
 

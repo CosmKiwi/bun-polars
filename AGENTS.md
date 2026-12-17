@@ -59,6 +59,15 @@ bun run verify:release <version> --stage-bench
 bun run test:ts && bun run benchmarks && bun run benchmarks:verify-report
 ```
 
+## Release Process
+
+1. **Bump & sync on `dev`:** Run `bun run bump <X.Y.Z>` (updates `Cargo.toml` + `packages/bun-polars/package.json`), refresh `Cargo.lock` via `cargo check --workspace`, update `ROADMAP.md`, and run `RELEASE_VERSION=<X.Y.Z> bun run docs:llms`.
+2. **Merge `dev` → `main`:** Open PR and wait for CI checks (`Linux Rust, WASM & Bun FFI` + `Bun FFI tests (windows-latest)`).
+3. **Publish GitHub Release `v<X.Y.Z>`:** Targeting `main` triggers `.github/workflows/release.yml` (stamps `<X.Y.Z>`, builds all 5 native binaries + `wasm32`, and publishes all 7 packages to npm via Keyless OIDC) and `.github/workflows/docs.yml` (deploys TypeDoc, Rustdoc, `llms.txt`, and `llms-full.txt` to GitHub Pages).
+4. **Post-release validation & benchmarks:**
+   - Run `bun run verify:release <X.Y.Z>` to validate all 7 published npm packages and native/WASM smoke checks.
+   - When Rust or performance changed, run `bun run verify:release <X.Y.Z> --stage-bench && bun run test:ts && bun run benchmarks && bun run benchmarks:verify-report`, then merge the updated `benchmarks/results/latest.json`, `BENCHMARKS.md`, and `README.md` into `main` (which re-runs `docs.yml` so fresh numbers flow into `llms-full.txt`).
+
 ## Documentation Entry Points
 
 - **Usage guides:** `docs/tabular-and-sql.md`, `docs/spatial.md`, `docs/network-graphs.md`, `docs/edge-wasm.md`
