@@ -143,18 +143,22 @@ Choose the extraction method based on result size:
 
 | Pattern | API | Use When |
 | :--- | :--- | :--- |
-| **Single scalar / 1-row aggregate** | `df.row(0)` | `SELECT COUNT(*), SUM(...)` — returns `Record<string, unknown>` immediately |
-| **Small summary table** | `df.rows(offset?, len?)` | Debugging, `console.table(df.rows(0, 20))`, or < 1,000 aggregated rows |
-| **Millions of rows / binary packing** | `df.toColumnar(columns?)` | Bulk `TypedArray` / `StringView` / `BinaryView` extraction with zero JS row objects |
+| **Single scalar / 1-row aggregate** | `df.row(0)` / `col.get(i)` | `SELECT COUNT(*), SUM(...)` or spot-reading a single typed scalar (O(1) slice; supports `-1` for last row) |
+| **REPL / terminal preview** | `df.show(limit?)` / `df.toString()` / `console.log(df)` | Aligned Polars-style ASCII table preview without materializing the full `DataFrame` |
+| **Small summary / JSON / UI table** | `df.toRows({ offset?, limit?, jsonSafe? })` | MCP/HTTP JSON, `console.table()`, or headless tables (`jsonSafe: true` by default — safe `Int64` decimal strings, ISO dates, bounded binary previews) |
+| **Millions of rows / binary packing** | `df.toColumnar(columns?)` / `df.getTypedArray()` / `df.getStringView()` | Bulk `TypedArray` / `StringView` / `BinaryView` extraction with zero JS row objects |
+| **Interactive API discovery** | `help(topic?, { format: "json" })` / `df.help()` / `lf.help()` | Versioned JSON metadata for agents & tooling (works without loading the native binary) |
 
 ```ts
-// 1. Single-row aggregate
+// 1. Single-row aggregate & uniform scalar access
 using stats = lf.sql("SELECT COUNT(*) AS n, SUM(amount) AS total FROM self").collect();
 const { n, total } = stats.row(0);
+const lastAmount = stats.getColumn("total").get(-1);
 
-// 2. Small grouped summary
+// 2. REPL preview & JSON-safe small summary
 using byRegion = lf.sql("SELECT region, COUNT(*) AS n FROM self GROUP BY region").collect();
-console.table(byRegion.rows(0, 20));
+byRegion.show(10);
+const payload = JSON.stringify(byRegion.toRows({ limit: 20 })); // safe for Int64/Date/Datetime/Binary
 ```
 
 ### `df.toColumnar()` — bulk extract and dispose immediately

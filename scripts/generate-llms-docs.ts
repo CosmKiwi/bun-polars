@@ -9,11 +9,13 @@
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import ts from "typescript";
 
 const ROOT = resolve(import.meta.dir, "..");
 const OUT_DIR = join(ROOT, "docs-site");
 const GUIDES_OUT_DIR = join(OUT_DIR, "guides");
 const PKG_LLMS_PATH = join(ROOT, "packages/bun-polars/llms.txt");
+const HELP_DATA_PATH = join(ROOT, "packages/bun-polars/src/help-data.generated.ts");
 const BASE_URL = "https://cosmkiwi.github.io/bun-polars";
 
 interface GuideMeta {
@@ -77,9 +79,10 @@ const llmsTxt = `# @cosmkiwi/bun-polars (v${pkg.version})
 | :--- | :--- | :--- |
 | Multi-file ETL / large output | \`LazyFrame.scanParquet(...).sql(...).sinkParquet(out, { compression: "zstd" })\` | Streams in Rust; never materializes full table in JS |
 | Multi-table SQL query | \`LazyFrame.sql(query, { orders, customers }, { policy, params })\` | No separate \`SQLContext\` class to import |
-| Single scalar / 1-row summary | \`df.row(0)\` | Returns \`Record<string, unknown>\` immediately |
-| Small summary table (< 1,000 rows) | \`df.rows(0, 50)\` | Convenience \`Record<string, unknown>[]\` for logs/tables |
-| Millions of rows → JS / binary packer | \`df.toColumnar(cols?)\` + \`StringView.equals(i, j)\` | Bulk columnar buffers (single memcpy, zero row objects); dispose \`df\` right after |
+| Single scalar / 1-row summary | \`df.row(0)\` / \`col.get(i)\` | Returns \`Record<string, unknown>\` or typed scalar immediately (O(1) slice) |
+| Small summary / JSON / REPL preview | \`df.toRows({ limit: 20 })\` / \`df.show()\` | \`toRows()\` defaults to \`jsonSafe: true\` (safe for \`JSON.stringify\`, MCP, tables); \`show()\` prints aligned ASCII table |
+| Millions of rows → JS / binary packer | \`df.toColumnar(cols?)\` / \`df.getStringView()\` / \`df.getTypedArray()\` | Bulk columnar buffers (single memcpy, zero row objects); dispose \`df\` right after |
+| Interactive API discovery | \`help(topic?, { format: "json" })\` / \`df.help()\` / \`lf.help()\` | Versioned JSON metadata generated from TS/JSDoc; works without loading native binary |
 | Point-in-polygon / line allocation | \`SpatialIndex.fromParquetCached(...)\` + \`df.allocateLineToPolygons(...)\` | Parallel Rust \`rstar\` / \`geo\`; supports \`weights\` & \`clipped\` modes |
 | Network tracing / edge WASM | \`NetworkGraph.fromWkb(...).toCsr()\` → \`@cosmkiwi/edge-spatial-wasm\` | ~16 B/edge \`.graph.bin\`; loads 100k edges in ~1.3 ms in Workers/browsers |
 
@@ -188,4 +191,230 @@ writeFileSync(join(OUT_DIR, "llms-full.txt"), fullText, "utf8");
 
 console.log(
   `Generated docs-site/llms.txt & packages/bun-polars/llms.txt (${llmsTxt.length} bytes), docs-site/llms-full.txt (${fullText.length} bytes), and ${GUIDES.length} raw guides.`,
+);
+
+// 4. Generate packages/bun-polars/src/help-data.generated.ts from TypeScript/JSDoc AST
+interface GeneratedHelpParameter {
+  name: string;
+  type?: string;
+  optional?: boolean;
+}
+
+interface GeneratedHelpItem {
+  name: string;
+  owner?: string;
+  kind: "class" | "method" | "property" | "function";
+  description: string;
+  signature?: string;
+  parameters?: GeneratedHelpParameter[];
+  returns?: string;
+  examples?: string[];
+}
+
+const CANONICAL_EXAMPLES: Record<string, string[]> = {
+  DataFrame: [
+    'using df = DataFrame.readParquet("data.parquet"); df.show(5);',
+  ],
+  "DataFrame.toRows": [
+    "const rows = df.toRows({ offset: 0, limit: 20 }); // jsonSafe: true by default",
+  ],
+  "DataFrame.show": [
+    "df.show(10); // prints aligned ASCII table and returns df",
+  ],
+  "DataFrame.toColumnar": [
+    'const cols = df.toColumnar(["id", "name"]); // dispose df right after',
+  ],
+  "DataFrame.sql": [
+    'using out = df.sql("SELECT * FROM self WHERE id >= $min", undefined, { policy: "restricted", params: { min: 10 } });',
+  ],
+  LazyFrame: [
+    'using lf = LazyFrame.scanParquet("data.parquet"); using df = lf.collect();',
+  ],
+  "LazyFrame.sql": [
+    'using out = LazyFrame.sql("SELECT a.id FROM a JOIN b ON a.id = b.id", { a, b }, { policy: "restricted" }).collect();',
+  ],
+  "LazyFrame.collect": [
+    'using df = lf.collect({ engine: "in-memory" }); // fast path for tiny queries',
+  ],
+  "Column.get": [
+    'const first = df.getColumn("amount").get(0); const last = df.getColumn("amount").get(-1);',
+  ],
+  help: [
+    'help("toRows", { format: "json" });',
+  ],
+};
+
+function getJsDocSummary(node: ts.Node, sf: ts.SourceFile): string {
+  const fullText = sf.getFullText();
+  const ranges = ts.getLeadingCommentRanges(fullText, node.getFullStart());
+  if (!ranges || ranges.length === 0) return "";
+  const last = ranges[ranges.length - 1];
+  const raw = fullText.slice(last.pos, last.end);
+  if (!raw.startsWith("/**")) return "";
+  const cleaned = raw
+    .replace(/^\/\*\*/, "")
+    .replace(/\*\/$/, "")
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\s*\*\s?/, "").trim())
+    .filter((line) => line.length > 0 && !line.startsWith("@"))
+    .join(" ");
+  return cleaned.replace(/\s+/g, " ").trim();
+}
+
+function isExported(node: ts.Node): boolean {
+  const mods = ts.canHaveModifiers(node) ? ts.getModifiers(node) : undefined;
+  return Boolean(mods?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword));
+}
+
+function isPublicMember(node: ts.ClassElement): boolean {
+  const mods = ts.canHaveModifiers(node) ? ts.getModifiers(node) : undefined;
+  if (mods?.some((m) => m.kind === ts.SyntaxKind.PrivateKeyword || m.kind === ts.SyntaxKind.ProtectedKeyword)) {
+    return false;
+  }
+  if (node.name && ts.isPrivateIdentifier(node.name)) return false;
+  if (node.name && ts.isComputedPropertyName(node.name)) return false;
+  return true;
+}
+
+function isStaticMember(node: ts.ClassElement): boolean {
+  const mods = ts.canHaveModifiers(node) ? ts.getModifiers(node) : undefined;
+  return Boolean(mods?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword));
+}
+
+function extractParams(
+  params: ts.NodeArray<ts.ParameterDeclaration>,
+  sf: ts.SourceFile,
+): GeneratedHelpParameter[] {
+  return params.map((p) => {
+    const name = p.name.getText(sf);
+    const type = p.type ? p.type.getText(sf).replace(/\s+/g, " ") : undefined;
+    const optional = Boolean(p.questionToken || p.initializer);
+    return {
+      name,
+      ...(type ? { type } : {}),
+      ...(optional ? { optional: true } : {}),
+    };
+  });
+}
+
+function formatSignature(
+  name: string,
+  params: GeneratedHelpParameter[],
+  returns: string | undefined,
+  isStatic = false,
+): string {
+  const pStr = params
+    .map((p) => `${p.name}${p.optional ? "?" : ""}${p.type ? `: ${p.type}` : ""}`)
+    .join(", ");
+  const prefix = isStatic ? "static " : "";
+  return `${prefix}${name}(${pStr})${returns ? `: ${returns}` : ""}`;
+}
+
+const HELP_SOURCE_FILES = [
+  "index.ts",
+  "lazy-frame.ts",
+  "data-frame.ts",
+  "column.ts",
+  "views.ts",
+  "spatial.ts",
+  "network.ts",
+  "help.ts",
+];
+
+const helpItems: GeneratedHelpItem[] = [];
+const seenKeys = new Set<string>();
+
+for (const file of HELP_SOURCE_FILES) {
+  const filePath = join(ROOT, "packages/bun-polars/src", file);
+  const src = readFileSync(filePath, "utf8");
+  const sf = ts.createSourceFile(filePath, src, ts.ScriptTarget.ESNext, true);
+
+  for (const stmt of sf.statements) {
+    if (ts.isFunctionDeclaration(stmt) && isExported(stmt) && stmt.name && stmt.body) {
+      const name = stmt.name.text;
+      if (name === "registerDataFrameFactory") continue;
+      if (seenKeys.has(name)) continue;
+      seenKeys.add(name);
+      const params = extractParams(stmt.parameters, sf);
+      const returns = stmt.type ? stmt.type.getText(sf).replace(/\s+/g, " ") : undefined;
+      helpItems.push({
+        name,
+        kind: "function",
+        description: getJsDocSummary(stmt, sf) || `Top-level function ${name}.`,
+        signature: formatSignature(name, params, returns),
+        ...(params.length > 0 ? { parameters: params } : {}),
+        ...(returns ? { returns } : {}),
+        ...(CANONICAL_EXAMPLES[name] ? { examples: CANONICAL_EXAMPLES[name] } : {}),
+      });
+    } else if (ts.isClassDeclaration(stmt) && isExported(stmt) && stmt.name) {
+      const className = stmt.name.text;
+      if (!seenKeys.has(className)) {
+        seenKeys.add(className);
+        helpItems.push({
+          name: className,
+          kind: "class",
+          description: getJsDocSummary(stmt, sf) || `Class ${className}.`,
+          ...(CANONICAL_EXAMPLES[className] ? { examples: CANONICAL_EXAMPLES[className] } : {}),
+        });
+      }
+
+      for (const member of stmt.members) {
+        if (!isPublicMember(member)) continue;
+        if (ts.isMethodDeclaration(member) && member.name && member.body) {
+          const mName = member.name.getText(sf);
+          if (mName === "fromHandle" || mName === "rawHandle") continue;
+          const key = `${className}.${mName}`;
+          if (seenKeys.has(key)) continue;
+          seenKeys.add(key);
+          const params = extractParams(member.parameters, sf);
+          const returns = member.type ? member.type.getText(sf).replace(/\s+/g, " ") : undefined;
+          // Prefer JSDoc on first overload if implementation has none
+          let desc = getJsDocSummary(member, sf);
+          if (!desc) {
+            const firstOverload = stmt.members.find(
+              (m) => ts.isMethodDeclaration(m) && m.name?.getText(sf) === mName && !m.body,
+            );
+            if (firstOverload) desc = getJsDocSummary(firstOverload, sf);
+          }
+          helpItems.push({
+            name: mName,
+            owner: className,
+            kind: "method",
+            description: desc || `${className}.${mName}()`,
+            signature: formatSignature(mName, params, returns, isStaticMember(member)),
+            ...(params.length > 0 ? { parameters: params } : {}),
+            ...(returns ? { returns } : {}),
+            ...(CANONICAL_EXAMPLES[key] ? { examples: CANONICAL_EXAMPLES[key] } : {}),
+          });
+        } else if (ts.isGetAccessorDeclaration(member) && member.name) {
+          const pName = member.name.getText(sf);
+          if (pName === "rawHandle") continue;
+          const key = `${className}.${pName}`;
+          if (seenKeys.has(key)) continue;
+          seenKeys.add(key);
+          const returns = member.type ? member.type.getText(sf).replace(/\s+/g, " ") : undefined;
+          helpItems.push({
+            name: pName,
+            owner: className,
+            kind: "property",
+            description: getJsDocSummary(member, sf) || `Property ${className}.${pName}.`,
+            ...(returns ? { returns } : {}),
+          });
+        }
+      }
+    }
+  }
+}
+
+const helpModuleSrc = `// GENERATED FILE — do not edit manually. Run \`bun run docs:llms\` to regenerate.
+import type { HelpItem } from "./types.js";
+
+export const HELP_SCHEMA_VERSION = "1.0";
+
+export const HELP_ITEMS: readonly HelpItem[] = ${JSON.stringify(helpItems, null, 2)};
+`;
+
+writeFileSync(HELP_DATA_PATH, helpModuleSrc, "utf8");
+console.log(
+  `Generated packages/bun-polars/src/help-data.generated.ts (${helpItems.length} API items).`,
 );

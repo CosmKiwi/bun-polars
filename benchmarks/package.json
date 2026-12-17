@@ -11,6 +11,7 @@
     "bench:python": "uv run --project . python suites/baseline.py"
   },
   "dependencies": {
+    "@cosmkiwi/edge-spatial-wasm": "0.2.2",
     "nodejs-polars": "latest"
   }
 }
