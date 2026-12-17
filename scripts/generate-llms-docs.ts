@@ -339,6 +339,7 @@ const HELP_SOURCE_FILES = [
   "views.ts",
   "spatial.ts",
   "network.ts",
+  "validate.ts",
   "help.ts",
 ];
 
@@ -353,7 +354,13 @@ for (const file of HELP_SOURCE_FILES) {
   for (const stmt of sf.statements) {
     if (ts.isFunctionDeclaration(stmt) && isExported(stmt) && stmt.name && stmt.body) {
       const name = stmt.name.text;
-      if (name === "registerDataFrameFactory") continue;
+      if (
+        name === "registerDataFrameFactory" ||
+        name === "assertSafePredicateExpr" ||
+        name === "validateDataFrame"
+      ) {
+        continue;
+      }
       if (seenKeys.has(name)) continue;
       seenKeys.add(name);
       const params = extractParams(stmt.parameters, sf);

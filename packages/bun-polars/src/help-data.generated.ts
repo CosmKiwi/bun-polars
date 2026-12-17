@@ -753,6 +753,20 @@ export const HELP_ITEMS: readonly HelpItem[] = [
     "returns": "DataFrame"
   },
   {
+    "name": "validate",
+    "owner": "DataFrame",
+    "kind": "method",
+    "description": "Validates this `DataFrame` against a JSON-serializable `DataContract` (structural column rules, statistical bounds, and restricted-SQL row predicates), returning a typed `ValidationReport` with per-check failure counts and optional sample rows.",
+    "signature": "validate(contract: DataContract): ValidationReport",
+    "parameters": [
+      {
+        "name": "contract",
+        "type": "DataContract"
+      }
+    ],
+    "returns": "ValidationReport"
+  },
+  {
     "name": "help",
     "owner": "DataFrame",
     "kind": "method",
@@ -1255,6 +1269,28 @@ export const HELP_ITEMS: readonly HelpItem[] = [
     "description": "Exports this graph to a compact binary CSR `.graph.bin` artifact for edge WASM.",
     "signature": "toCsr(): Uint8Array",
     "returns": "Uint8Array"
+  },
+  {
+    "name": "diffProfile",
+    "kind": "function",
+    "description": "Pure-TypeScript drift comparator over two `DataFrameProfile` JSON snapshots. Defaults to `\"warn\"` severity and supports configurable sentinel lists for detecting sentinel flooding, schema changes, join fan-outs, and null/cardinality drift. Works deterministically without loading the native Rust FFI binary.",
+    "signature": "diffProfile(baseline: DataFrameProfile, current: DataFrameProfile, tolerances?: ProfileDriftTolerances): ProfileDiffReport",
+    "parameters": [
+      {
+        "name": "baseline",
+        "type": "DataFrameProfile"
+      },
+      {
+        "name": "current",
+        "type": "DataFrameProfile"
+      },
+      {
+        "name": "tolerances",
+        "type": "ProfileDriftTolerances",
+        "optional": true
+      }
+    ],
+    "returns": "ProfileDiffReport"
   },
   {
     "name": "help",

@@ -77,8 +77,10 @@ export interface SqlOptions {
    * Positional (`$1`, `$2`, ...) or named (`$name`, `:name`) bind parameters
    * substituted safely at the AST literal level.
    */
-  params?: readonly SqlParamValue[] | Record<string, SqlParamValue>;
+  params?: SqlParams;
 }
+
+export type SqlParams = readonly SqlParamValue[] | Record<string, SqlParamValue>;
 
 export interface Hash64Options {
   separator?: string;
@@ -356,4 +358,122 @@ export interface CollectPreviewOptions {
   limit?: number;
   /** Execution engine for the bounded preview (default `"in-memory"`). */
   engine?: "auto" | "streaming" | "in-memory";
+}
+
+export interface ColumnContractRule {
+  /** Column name to validate. */
+  column: string;
+  /** Whether the column must exist in the `DataFrame` (default `true`). */
+  required?: boolean;
+  /** Expected Polars dtype (exact match or case-insensitive prefix, e.g. `"Int32"`, `"datetime"`). */
+  dtype?: string | readonly string[];
+  /** When `false`, fails if `nullCount > 0`. */
+  nullable?: boolean;
+  /** Maximum allowed null fraction (`0..1`). */
+  maxNullPct?: number;
+  /** When `true`, fails if non-null values contain duplicates (`uniqueCount < nonNullCount`). */
+  unique?: boolean;
+  /** Minimum allowed measured numeric value (`stats.min >= min`). */
+  min?: number;
+  /** Maximum allowed measured numeric value (`stats.max <= max`). */
+  max?: number;
+  /** Exact set of allowed non-null scalar values (validated via restricted SQL). */
+  allowedValues?: readonly (string | number | boolean)[];
+  /** When `true`, fails if `stats.nanCount > 0`. */
+  noNaN?: boolean;
+  /** When `true`, fails if `stats.infCount > 0`. */
+  noInf?: boolean;
+  /** When `true`, fails if `stats.emptyStringCount > 0`. */
+  noEmptyStrings?: boolean;
+}
+
+export interface RowPredicateRule {
+  /** Human-readable check name reported in `ValidationReport.checks`. */
+  name: string;
+  /**
+   * Restricted boolean SQL expression evaluated per row (e.g. `"valid_to >= valid_from"`
+   * or `"amount >= $min_amount"`). Rows where the expression evaluates to `FALSE` or `NULL`
+   * are counted as failures.
+   */
+  expr: string;
+  /** Optional AST bind parameters (`$1` or `$name`) for this predicate. */
+  params?: SqlParams;
+  /** Maximum offending sample rows to return when failures occur (default `5`, `0` to disable). */
+  sampleLimit?: number;
+}
+
+export interface DataContract {
+  /** Optional contract identifier echoed in `ValidationReport.contractName`. */
+  name?: string;
+  /** Minimum required row count. */
+  minRows?: number;
+  /** Maximum allowed row count. */
+  maxRows?: number;
+  /** Structural and statistical column rules. */
+  columns?: readonly ColumnContractRule[];
+  /** Row-level restricted SQL boolean predicates. */
+  rowChecks?: readonly RowPredicateRule[];
+  /** Optional options forwarded to `df.profile()`. */
+  profileOpts?: ProfileOptions;
+}
+
+export type ValidationCheckKind = "structural" | "statistical" | "row";
+
+export interface ValidationCheckResult {
+  name: string;
+  kind: ValidationCheckKind;
+  column?: string;
+  passed: boolean;
+  failureCount: number;
+  message?: string;
+  sampleRows?: Record<string, unknown>[];
+}
+
+export interface ValidationReport {
+  valid: boolean;
+  contractName?: string;
+  rowCount: number;
+  checks: ValidationCheckResult[];
+  profile: DataFrameProfile;
+}
+
+export interface ProfileDriftTolerances {
+  /** Max allowed relative row-count change vs. baseline (e.g. `0.25` for ±25%). */
+  maxRowCountDeltaPct?: number;
+  /** Max allowed increase in `nullPct` vs. baseline (e.g. `0.05` for +5pp). */
+  maxNullPctDelta?: number;
+  /** Max allowed absolute change in `uniquenessRatio` vs. baseline (e.g. `0.15`). */
+  maxUniquenessDelta?: number;
+  /**
+   * Configurable sentinel values to monitor for sentinel flooding (e.g. `["", "UNKNOWN", "N/A", -1]`).
+   */
+  sentinels?: readonly (string | number | boolean)[];
+  /** Max allowed increase in a configured sentinel's frequency share (`0..1`, default `0.05`). */
+  maxSentinelPctDelta?: number;
+  /** Default severity for emitted drift findings (default `"warn"`). */
+  severity?: "warn" | "error";
+}
+
+export type ProfileDriftKind =
+  | "schema_missing_column"
+  | "schema_added_column"
+  | "dtype_changed"
+  | "row_count_drift"
+  | "null_rate_drift"
+  | "uniqueness_drift"
+  | "sentinel_flooding";
+
+export interface ProfileDriftFinding {
+  severity: "warn" | "error";
+  kind: ProfileDriftKind;
+  column?: string;
+  message: string;
+  baseline?: unknown;
+  current?: unknown;
+}
+
+export interface ProfileDiffReport {
+  drifted: boolean;
+  severity: "warn" | "error";
+  findings: ProfileDriftFinding[];
 }

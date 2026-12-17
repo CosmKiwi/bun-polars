@@ -23,6 +23,7 @@ import {
   readSingleNativeScalar,
 } from "./scalar.js";
 import type { SpatialIndex } from "./spatial.js";
+import { validateDataFrame } from "./validate.js";
 import type {
   AllocateLineOptions,
   Bounds,
@@ -30,6 +31,7 @@ import type {
   ColumnScalar,
   ConcatOptions,
   CsvOptions,
+  DataContract,
   DataFrameProfile,
   DType,
   FormatTableOptions,
@@ -49,6 +51,7 @@ import type {
   TypedArrayResult,
   UnixDateFormat,
   UnixDateOptions,
+  ValidationReport,
   WriteParquetOptions,
 } from "./types.js";
 import type { BinaryView, StringView } from "./views.js";
@@ -873,6 +876,15 @@ export class DataFrame extends NativeHandle {
       max: p.columns.map((c) => fmtBound(c.stats.max)),
       mean: { data: meanVals, validity: meanValid },
     });
+  }
+
+  /**
+   * Validates this `DataFrame` against a JSON-serializable `DataContract` (structural
+   * column rules, statistical bounds, and restricted-SQL row predicates), returning a
+   * typed `ValidationReport` with per-check failure counts and optional sample rows.
+   */
+  validate(contract: DataContract): ValidationReport {
+    return validateDataFrame(this, contract);
   }
 
   /**

@@ -7,6 +7,7 @@ export { help } from "./help.js";
 export { LazyFrame } from "./lazy-frame.js";
 export { NetworkGraph } from "./network.js";
 export { SpatialIndex } from "./spatial.js";
+export { diffProfile } from "./validate.js";
 export { BinaryView, StringView } from "./views.js";
 export type * from "./types.js";
 

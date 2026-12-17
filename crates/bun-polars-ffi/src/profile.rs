@@ -479,7 +479,7 @@ fn profile_series(
 ) -> Result<ColumnProfile, String> {
     let name = s.name().to_string();
     let dt = s.dtype();
-    let dtype_str = dt.to_string();
+    let dtype_str = crate::polars_compat::format_dtype(dt);
     let null_count = s.null_count() as u64;
     let non_null_count = (profiled_rows as u64).saturating_sub(null_count);
     let null_pct = if profiled_rows > 0 {
