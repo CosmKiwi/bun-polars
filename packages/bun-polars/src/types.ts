@@ -87,13 +87,29 @@ export interface Hash64Options {
   nullSentinel?: string;
 }
 
-export type UnixDateFormat = "yyyymmdd" | "year_month";
+export type UnixDateFormat =
+  | "yyyymmdd"
+  | "yyyymmdd_str"
+  | "year_month"
+  | "year_month_u16"
+  | "year";
 
 export type UnixDateUnit = "auto" | "s" | "ms";
+
+export type UnixDateInputFormat = "auto" | "epoch" | "iso" | "yyyymmdd";
 
 export interface UnixDateOptions {
   /** Epoch unit override: `"auto"` (default), `"s"`, or `"ms"` (use `"ms"` for 1970–1973 ms timestamps). */
   unit?: UnixDateUnit;
+  /**
+   * Explicit string input parsing policy:
+   * - `"auto"` (default): blank → null, ISO `YYYY-MM-DD...` → calendar date, 8-digit `YYYYMMDD`
+   *   (when `unit === "auto"`) → calendar date, otherwise numeric epoch string.
+   * - `"epoch"`: always parse numeric strings as Unix epoch (`unit`).
+   * - `"iso"`: only parse ISO-8601 `YYYY-MM-DD...` prefixes.
+   * - `"yyyymmdd"`: only parse 8-digit `YYYYMMDD` calendar strings.
+   */
+  inputFormat?: UnixDateInputFormat;
 }
 
 export interface ToTypedArrayOptions {
@@ -132,9 +148,21 @@ export interface NullableTypedArrayInput {
   validity?: Uint8Array;
 }
 
+export interface PackedBinaryColumnInput {
+  /** Monotonic `u32` byte offsets of length `rowCount + 1`, starting at `0` (4 GB payload limit). */
+  offsets: Uint32Array;
+  /** Contiguous raw byte payload (`<= 4,294,967,295` bytes). */
+  data: Uint8Array;
+  /** Optional dense validity mask (`1` = valid, `0` = null) of length `rowCount`. */
+  validity?: Uint8Array;
+  /** When `true`, validates UTF-8 and ingests as `String`; otherwise ingests as `Binary` (default `false`). */
+  isUtf8?: boolean;
+}
+
 export type ColumnInput =
   | NumericTypedArray
   | NullableTypedArrayInput
+  | PackedBinaryColumnInput
   | readonly (number | null | undefined)[]
   | readonly (bigint | null | undefined)[]
   | readonly (boolean | null | undefined)[]

@@ -79,30 +79,44 @@ pub fn with_hash64(df: &DataFrame, opts: &Hash64Opts) -> Result<DataFrame, Strin
     Ok(result)
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnixDateOpts {
     pub source: String,
     pub target: String,
-    /// `"yyyymmdd"` -> `year * 10000 + month * 100 + day`
-    /// `"year_month"` -> `(year << 4) | month`
+    /// `"yyyymmdd"` (UInt32), `"yyyymmdd_str"` (String), `"year_month"` (UInt32),
+    /// `"year_month_u16"` (UInt16), or `"year"` (UInt16).
     pub format: String,
     /// Optional epoch unit override: `"auto"` (default), `"s"`, or `"ms"`.
     #[serde(default)]
     pub unit: Option<String>,
+    /// Optional string input parsing policy: `"auto"` (default), `"epoch"`, `"iso"`, or `"yyyymmdd"`.
+    #[serde(default)]
+    pub input_format: Option<String>,
 }
 
 #[derive(Clone, Copy)]
 enum DateOutputFormat {
     YyyyMmDd,
+    YyyyMmDdStr,
     YearMonth,
+    YearMonthU16,
+    Year,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum EpochUnit {
     Auto,
     Seconds,
     Milliseconds,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StringInputFormat {
+    Auto,
+    Epoch,
+    Iso,
+    YyyyMmDd,
 }
 
 /// Howard Hinnant's civil-from-days algorithm: converts days since 1970-01-01 to `(year, month, day)`.
@@ -122,19 +136,15 @@ fn civil_from_days(z: i64) -> (i32, u32, u32) {
 }
 
 #[inline]
-fn encode_ymd(year: i32, month: u32, day: u32, fmt: DateOutputFormat) -> Option<u32> {
+fn validate_ymd(year: i32, month: u32, day: u32) -> Option<(i32, u32, u32)> {
     if year < 0 || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return None;
     }
-    let y = year as u32;
-    Some(match fmt {
-        DateOutputFormat::YyyyMmDd => y * 10_000 + month * 100 + day,
-        DateOutputFormat::YearMonth => (y << 4) | month,
-    })
+    Some((year, month, day))
 }
 
 #[inline]
-fn epoch_to_encoded(raw: i64, unit: EpochUnit, fmt: DateOutputFormat) -> Option<u32> {
+fn epoch_to_ymd(raw: i64, unit: EpochUnit) -> Option<(i32, u32, u32)> {
     let secs = match unit {
         EpochUnit::Seconds => raw,
         EpochUnit::Milliseconds => raw.div_euclid(1000),
@@ -149,37 +159,79 @@ fn epoch_to_encoded(raw: i64, unit: EpochUnit, fmt: DateOutputFormat) -> Option<
     };
     let days = secs.div_euclid(86_400);
     let (y, m, d) = civil_from_days(days);
-    encode_ymd(y, m, d, fmt)
+    validate_ymd(y, m, d)
 }
 
-fn parse_iso_prefix(s: &str, unit: EpochUnit, fmt: DateOutputFormat) -> Option<u32> {
-    let trimmed = s.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    // Check for numeric string epoch first
-    if let Ok(num) = trimmed.parse::<i64>() {
-        return epoch_to_encoded(num, unit, fmt);
-    }
+fn parse_iso_ymd(trimmed: &str) -> Option<(i32, u32, u32)> {
     let bytes = trimmed.as_bytes();
     if bytes.len() >= 10 && bytes[4] == b'-' && bytes[7] == b'-' {
         let y: i32 = trimmed[0..4].parse().ok()?;
         let m: u32 = trimmed[5..7].parse().ok()?;
         let d: u32 = trimmed[8..10].parse().ok()?;
-        return encode_ymd(y, m, d, fmt);
+        return validate_ymd(y, m, d);
     }
     None
 }
 
-/// Converts an epoch timestamp (Int/UInt/Float seconds or ms), Polars `Date`/`Datetime`, or ISO-8601
-/// string column into a `UInt32` `YYYYMMDD` or `(year << 4) | month` bit-packed column.
+fn parse_yyyymmdd_str(trimmed: &str, restrict_year_range: bool) -> Option<(i32, u32, u32)> {
+    if trimmed.len() != 8 || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let y: i32 = trimmed[0..4].parse().ok()?;
+    let m: u32 = trimmed[4..6].parse().ok()?;
+    let d: u32 = trimmed[6..8].parse().ok()?;
+    if restrict_year_range && !(1900..=2100).contains(&y) {
+        return None;
+    }
+    validate_ymd(y, m, d)
+}
+
+fn parse_string_to_ymd(
+    s: &str,
+    unit: EpochUnit,
+    input_fmt: StringInputFormat,
+) -> Option<(i32, u32, u32)> {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    match input_fmt {
+        StringInputFormat::Epoch => trimmed
+            .parse::<i64>()
+            .ok()
+            .and_then(|n| epoch_to_ymd(n, unit)),
+        StringInputFormat::Iso => parse_iso_ymd(trimmed),
+        StringInputFormat::YyyyMmDd => parse_yyyymmdd_str(trimmed, false),
+        StringInputFormat::Auto => {
+            if let Some(ymd) = parse_iso_ymd(trimmed) {
+                return Some(ymd);
+            }
+            if unit == EpochUnit::Auto
+                && let Some(ymd) = parse_yyyymmdd_str(trimmed, true)
+            {
+                return Some(ymd);
+            }
+            trimmed
+                .parse::<i64>()
+                .ok()
+                .and_then(|n| epoch_to_ymd(n, unit))
+        }
+    }
+}
+
+/// Converts an epoch timestamp (Int/UInt/Float seconds or ms), Polars `Date`/`Datetime`, or
+/// ISO-8601 / `YYYYMMDD` / numeric string column into `YYYYMMDD` (`UInt32` / `String`),
+/// `(year << 4) | month` (`UInt32` / `UInt16`), or `year` (`UInt16`).
 pub fn with_unix_date(df: &DataFrame, opts: &UnixDateOpts) -> Result<DataFrame, String> {
     let fmt = match opts.format.to_ascii_lowercase().as_str() {
         "yyyymmdd" | "date" => DateOutputFormat::YyyyMmDd,
+        "yyyymmdd_str" => DateOutputFormat::YyyyMmDdStr,
         "year_month" | "ym" | "yearmonth" => DateOutputFormat::YearMonth,
+        "year_month_u16" => DateOutputFormat::YearMonthU16,
+        "year" => DateOutputFormat::Year,
         other => {
             return Err(format!(
-                "unsupported withUnixDate format '{other}' (expected 'yyyymmdd' or 'year_month')"
+                "unsupported withUnixDate format '{other}' (expected 'yyyymmdd', 'yyyymmdd_str', 'year_month', 'year_month_u16', or 'year')"
             ));
         }
     };
@@ -199,46 +251,63 @@ pub fn with_unix_date(df: &DataFrame, opts: &UnixDateOpts) -> Result<DataFrame, 
             ));
         }
     };
+    let input_fmt = match opts
+        .input_format
+        .as_deref()
+        .unwrap_or("auto")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "auto" => StringInputFormat::Auto,
+        "epoch" => StringInputFormat::Epoch,
+        "iso" => StringInputFormat::Iso,
+        "yyyymmdd" => StringInputFormat::YyyyMmDd,
+        other => {
+            return Err(format!(
+                "unsupported withUnixDate inputFormat '{other}' (expected 'auto', 'epoch', 'iso', or 'yyyymmdd')"
+            ));
+        }
+    };
 
     let col = df.column(&opts.source).map_err(|e| e.to_string())?;
     let series = col.as_materialized_series().rechunk();
     let height = series.len();
-    let mut out: Vec<Option<u32>> = Vec::with_capacity(height);
+    let mut ymds: Vec<Option<(i32, u32, u32)>> = Vec::with_capacity(height);
 
     match series.dtype() {
         DataType::Int64 => {
             let ca = series.i64().map_err(|e| e.to_string())?;
             for opt in ca.iter() {
-                out.push(opt.and_then(|v| epoch_to_encoded(v, unit, fmt)));
+                ymds.push(opt.and_then(|v| epoch_to_ymd(v, unit)));
             }
         }
         DataType::Int32 => {
             let ca = series.i32().map_err(|e| e.to_string())?;
             for opt in ca.iter() {
-                out.push(opt.and_then(|v| epoch_to_encoded(v as i64, unit, fmt)));
+                ymds.push(opt.and_then(|v| epoch_to_ymd(v as i64, unit)));
             }
         }
         DataType::UInt64 => {
             let ca = series.u64().map_err(|e| e.to_string())?;
             for opt in ca.iter() {
-                out.push(
+                ymds.push(
                     opt.and_then(|v| i64::try_from(v).ok())
-                        .and_then(|v| epoch_to_encoded(v, unit, fmt)),
+                        .and_then(|v| epoch_to_ymd(v, unit)),
                 );
             }
         }
         DataType::UInt32 => {
             let ca = series.u32().map_err(|e| e.to_string())?;
             for opt in ca.iter() {
-                out.push(opt.and_then(|v| epoch_to_encoded(v as i64, unit, fmt)));
+                ymds.push(opt.and_then(|v| epoch_to_ymd(v as i64, unit)));
             }
         }
         DataType::Float64 => {
             let ca = series.f64().map_err(|e| e.to_string())?;
             for opt in ca.iter() {
-                out.push(opt.and_then(|v| {
+                ymds.push(opt.and_then(|v| {
                     if v.is_finite() {
-                        epoch_to_encoded(v.trunc() as i64, unit, fmt)
+                        epoch_to_ymd(v.trunc() as i64, unit)
                     } else {
                         None
                     }
@@ -248,9 +317,9 @@ pub fn with_unix_date(df: &DataFrame, opts: &UnixDateOpts) -> Result<DataFrame, 
         DataType::Date => {
             let ca = series.date().map_err(|e| e.to_string())?;
             for opt in ca.physical().iter() {
-                out.push(opt.and_then(|days| {
+                ymds.push(opt.and_then(|days| {
                     let (y, m, d) = civil_from_days(days as i64);
-                    encode_ymd(y, m, d, fmt)
+                    validate_ymd(y, m, d)
                 }));
             }
         }
@@ -262,18 +331,18 @@ pub fn with_unix_date(df: &DataFrame, opts: &UnixDateOpts) -> Result<DataFrame, 
             };
             let ca = series.datetime().map_err(|e| e.to_string())?;
             for opt in ca.physical().iter() {
-                out.push(opt.and_then(|ticks| {
+                ymds.push(opt.and_then(|ticks| {
                     let secs = ticks.div_euclid(divisor);
                     let days = secs.div_euclid(86_400);
                     let (y, m, d) = civil_from_days(days);
-                    encode_ymd(y, m, d, fmt)
+                    validate_ymd(y, m, d)
                 }));
             }
         }
         DataType::String => {
             let ca = series.str().map_err(|e| e.to_string())?;
             for opt in ca.iter() {
-                out.push(opt.and_then(|s| parse_iso_prefix(s, unit, fmt)));
+                ymds.push(opt.and_then(|s| parse_string_to_ymd(s, unit, input_fmt)));
             }
         }
         other => {
@@ -284,8 +353,45 @@ pub fn with_unix_date(df: &DataFrame, opts: &UnixDateOpts) -> Result<DataFrame, 
         }
     }
 
+    let date_series: Series = match fmt {
+        DateOutputFormat::YyyyMmDd => {
+            let out: Vec<Option<u32>> = ymds
+                .into_iter()
+                .map(|o| o.map(|(y, m, d)| (y as u32) * 10_000 + m * 100 + d))
+                .collect();
+            Series::new(opts.target.as_str().into(), out)
+        }
+        DateOutputFormat::YyyyMmDdStr => {
+            let out: Vec<Option<String>> = ymds
+                .into_iter()
+                .map(|o| o.map(|(y, m, d)| format!("{y:04}{m:02}{d:02}")))
+                .collect();
+            Series::new(opts.target.as_str().into(), out)
+        }
+        DateOutputFormat::YearMonth => {
+            let out: Vec<Option<u32>> = ymds
+                .into_iter()
+                .map(|o| o.map(|(y, m, _)| ((y as u32) << 4) | m))
+                .collect();
+            Series::new(opts.target.as_str().into(), out)
+        }
+        DateOutputFormat::YearMonthU16 => {
+            let out: Vec<Option<u16>> = ymds
+                .into_iter()
+                .map(|o| o.and_then(|(y, m, _)| u16::try_from(((y as u32) << 4) | m).ok()))
+                .collect();
+            Series::new(opts.target.as_str().into(), out)
+        }
+        DateOutputFormat::Year => {
+            let out: Vec<Option<u16>> = ymds
+                .into_iter()
+                .map(|o| o.and_then(|(y, _, _)| u16::try_from(y).ok()))
+                .collect();
+            Series::new(opts.target.as_str().into(), out)
+        }
+    };
+
     let mut result = df.clone();
-    let date_series = Series::new(opts.target.as_str().into(), out);
     result
         .with_column(date_series.into())
         .map_err(|e| e.to_string())?;
@@ -312,51 +418,41 @@ mod tests {
     #[test]
     fn civil_date_and_bitpack_golden_vectors() {
         // 1970-01-01 = epoch 0
-        assert_eq!(
-            epoch_to_encoded(0, EpochUnit::Auto, DateOutputFormat::YyyyMmDd),
-            Some(19_700_101)
-        );
-        assert_eq!(
-            epoch_to_encoded(0, EpochUnit::Auto, DateOutputFormat::YearMonth),
-            Some((1970u32 << 4) | 1)
-        );
+        assert_eq!(epoch_to_ymd(0, EpochUnit::Auto), Some((1970, 1, 1)));
         // 2024-02-29T12:00:00Z = 1709208000 (leap day)
         assert_eq!(
-            epoch_to_encoded(1_709_208_000, EpochUnit::Auto, DateOutputFormat::YyyyMmDd),
-            Some(20_240_229)
+            epoch_to_ymd(1_709_208_000, EpochUnit::Auto),
+            Some((2024, 2, 29))
         );
         // Milliseconds auto-detection
         assert_eq!(
-            epoch_to_encoded(
-                1_709_208_000_000,
-                EpochUnit::Auto,
-                DateOutputFormat::YearMonth
-            ),
-            Some((2024u32 << 4) | 2)
+            epoch_to_ymd(1_709_208_000_000, EpochUnit::Auto),
+            Some((2024, 2, 29))
         );
         // Explicit ms unit for timestamps between 1970 and 1973 (< 100_000_000_000 ms)
-        // 1971-06-15T00:00:00Z = 45_792_000_000 ms
         assert_eq!(
-            epoch_to_encoded(
-                45_792_000_000,
-                EpochUnit::Milliseconds,
-                DateOutputFormat::YyyyMmDd
-            ),
-            Some(19_710_615)
+            epoch_to_ymd(45_792_000_000, EpochUnit::Milliseconds),
+            Some((1971, 6, 15))
         );
         // i64::MIN must not panic (returns None since year < 0)
+        assert_eq!(epoch_to_ymd(i64::MIN, EpochUnit::Auto), None);
+        // ISO string, 8-digit calendar YYYYMMDD, and explicit inputFormat
         assert_eq!(
-            epoch_to_encoded(i64::MIN, EpochUnit::Auto, DateOutputFormat::YyyyMmDd),
-            None
-        );
-        // ISO string
-        assert_eq!(
-            parse_iso_prefix(
+            parse_string_to_ymd(
                 "2026-12-10T18:10:55Z",
                 EpochUnit::Auto,
-                DateOutputFormat::YyyyMmDd
+                StringInputFormat::Auto
             ),
-            Some(20_261_210)
+            Some((2026, 12, 10))
+        );
+        assert_eq!(
+            parse_string_to_ymd("20240101", EpochUnit::Auto, StringInputFormat::Auto),
+            Some((2024, 1, 1))
+        );
+        // Same string forced as epoch seconds -> 1970-08-23
+        assert_eq!(
+            parse_string_to_ymd("20240101", EpochUnit::Seconds, StringInputFormat::Epoch),
+            Some((1970, 8, 23))
         );
     }
 
@@ -371,7 +467,7 @@ mod tests {
             source: "ts".to_string(),
             target: "ymd".to_string(),
             format: "yyyymmdd".to_string(),
-            unit: None,
+            ..Default::default()
         };
         let out = with_unix_date(&df, &opts).unwrap();
         let ymd = out.column("ymd").unwrap().u32().unwrap();

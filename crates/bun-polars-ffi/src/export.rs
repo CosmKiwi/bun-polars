@@ -425,11 +425,29 @@ pub fn series_from_binary_buffers(
     if offsets.is_empty() {
         return Err(format!("offsets buffer cannot be empty for '{name}'"));
     }
+    if offsets[0] != 0 {
+        return Err(format!(
+            "offsets[0] must be 0 for '{name}', got {}",
+            offsets[0]
+        ));
+    }
     let len = offsets.len() - 1;
     if let Some(mask) = validity
         && mask.len() != len
     {
         return Err(format!("validity mask length mismatch for '{name}'"));
+    }
+
+    // Validate monotonic offsets and bounds across all rows (including null rows).
+    for i in 0..len {
+        let start = offsets[i] as usize;
+        let end = offsets[i + 1] as usize;
+        if end < start || end > data.len() {
+            return Err(format!(
+                "invalid slice offsets [{start}..{end}] at row {i} for '{name}' (data len={})",
+                data.len()
+            ));
+        }
     }
 
     if is_utf8 {
@@ -441,11 +459,6 @@ pub fn series_from_binary_buffers(
             }
             let start = offsets[i] as usize;
             let end = offsets[i + 1] as usize;
-            if end < start || end > data.len() {
-                return Err(format!(
-                    "invalid UTF-8 slice offsets [{start}..{end}] for '{name}'"
-                ));
-            }
             let s = std::str::from_utf8(&data[start..end])
                 .map_err(|e| format!("invalid UTF-8 in column '{name}' at row {i}: {e}"))?;
             out.push(Some(s));
@@ -460,11 +473,6 @@ pub fn series_from_binary_buffers(
             }
             let start = offsets[i] as usize;
             let end = offsets[i + 1] as usize;
-            if end < start || end > data.len() {
-                return Err(format!(
-                    "invalid binary slice offsets [{start}..{end}] for '{name}'"
-                ));
-            }
             out.push(Some(&data[start..end]));
         }
         Ok(Series::new(name.into(), out))

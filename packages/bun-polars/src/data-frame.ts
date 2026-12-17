@@ -41,6 +41,7 @@ import type {
   HelpResult,
   NullableTypedArrayInput,
   NumericTypedArray,
+  PackedBinaryColumnInput,
   ProfileOptions,
   ReadParquetOptions,
   SchemaField,
@@ -88,11 +89,24 @@ function isTypedArray(value: unknown): value is NumericTypedArray {
   return ArrayBuffer.isView(value) && !(value instanceof DataView);
 }
 
+function isPackedBinaryInput(value: unknown): value is PackedBinaryColumnInput {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    "offsets" in value &&
+    "data" in value &&
+    (value as PackedBinaryColumnInput).offsets instanceof Uint32Array &&
+    (value as PackedBinaryColumnInput).data instanceof Uint8Array
+  );
+}
+
 function isNullableTypedInput(value: unknown): value is NullableTypedArrayInput {
   return (
     typeof value === "object" &&
     value !== null &&
     !Array.isArray(value) &&
+    !("offsets" in value) &&
     "data" in value &&
     isTypedArray((value as NullableTypedArrayInput).data)
   );
@@ -115,6 +129,37 @@ function appendColumnInput(dfHandle: bigint, name: string, input: ColumnInput): 
       BigInt(input.length),
       null,
       0n,
+    );
+    checkStatus(status, `fromColumns("${name}")`);
+    return;
+  }
+
+  if (isPackedBinaryInput(input)) {
+    if (input.data.byteLength > 0xffff_ffff) {
+      throw new RangeError(
+        `fromColumns("${name}"): packed data buffer (${input.data.byteLength} bytes) exceeds Uint32Array offset limit (4,294,967,295 bytes)`,
+      );
+    }
+    if (input.offsets.length === 0) {
+      throw new RangeError(`fromColumns("${name}"): offsets must have length >= 1`);
+    }
+    const rowCount = input.offsets.length - 1;
+    if (input.validity && input.validity.byteLength !== rowCount) {
+      throw new RangeError(
+        `fromColumns("${name}"): validity length (${input.validity.byteLength}) must equal rowCount (${rowCount})`,
+      );
+    }
+    const status = lib.symbols.bp_df_append_binary_col(
+      dfHandle,
+      bufPtr(nameBytes),
+      BigInt(nameBytes.byteLength),
+      input.isUtf8 ? 1 : 0,
+      bufPtr(input.offsets),
+      BigInt(input.offsets.length),
+      bufPtr(input.data),
+      BigInt(input.data.byteLength),
+      input.validity ? bufPtr(input.validity) : null,
+      BigInt(input.validity?.byteLength ?? 0),
     );
     checkStatus(status, `fromColumns("${name}")`);
     return;
@@ -592,7 +637,13 @@ export class DataFrame extends NativeHandle {
     opts?: UnixDateOptions,
   ): DataFrame {
     const lib = getNativeLib();
-    const payload = encodeJson({ source, target, format, unit: opts?.unit });
+    const payload = encodeJson({
+      source,
+      target,
+      format,
+      unit: opts?.unit,
+      inputFormat: opts?.inputFormat,
+    });
     const h = lib.symbols.bp_df_with_unix_date(
       this.handle,
       bufPtr(payload),
