@@ -23,6 +23,7 @@ import {
   readSingleNativeScalar,
 } from "./scalar.js";
 import type { SpatialIndex } from "./spatial.js";
+import { validateDataFrame } from "./validate.js";
 import type {
   AllocateLineOptions,
   Bounds,
@@ -30,6 +31,8 @@ import type {
   ColumnScalar,
   ConcatOptions,
   CsvOptions,
+  DataContract,
+  DataFrameProfile,
   DType,
   FormatTableOptions,
   GeometryLengthOptions,
@@ -38,6 +41,8 @@ import type {
   HelpResult,
   NullableTypedArrayInput,
   NumericTypedArray,
+  PackedBinaryColumnInput,
+  ProfileOptions,
   ReadParquetOptions,
   SchemaField,
   SqlOptions,
@@ -47,6 +52,7 @@ import type {
   TypedArrayResult,
   UnixDateFormat,
   UnixDateOptions,
+  ValidationReport,
   WriteParquetOptions,
 } from "./types.js";
 import type { BinaryView, StringView } from "./views.js";
@@ -83,11 +89,24 @@ function isTypedArray(value: unknown): value is NumericTypedArray {
   return ArrayBuffer.isView(value) && !(value instanceof DataView);
 }
 
+function isPackedBinaryInput(value: unknown): value is PackedBinaryColumnInput {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    "offsets" in value &&
+    "data" in value &&
+    (value as PackedBinaryColumnInput).offsets instanceof Uint32Array &&
+    (value as PackedBinaryColumnInput).data instanceof Uint8Array
+  );
+}
+
 function isNullableTypedInput(value: unknown): value is NullableTypedArrayInput {
   return (
     typeof value === "object" &&
     value !== null &&
     !Array.isArray(value) &&
+    !("offsets" in value) &&
     "data" in value &&
     isTypedArray((value as NullableTypedArrayInput).data)
   );
@@ -110,6 +129,37 @@ function appendColumnInput(dfHandle: bigint, name: string, input: ColumnInput): 
       BigInt(input.length),
       null,
       0n,
+    );
+    checkStatus(status, `fromColumns("${name}")`);
+    return;
+  }
+
+  if (isPackedBinaryInput(input)) {
+    if (input.data.byteLength > 0xffff_ffff) {
+      throw new RangeError(
+        `fromColumns("${name}"): packed data buffer (${input.data.byteLength} bytes) exceeds Uint32Array offset limit (4,294,967,295 bytes)`,
+      );
+    }
+    if (input.offsets.length === 0) {
+      throw new RangeError(`fromColumns("${name}"): offsets must have length >= 1`);
+    }
+    const rowCount = input.offsets.length - 1;
+    if (input.validity && input.validity.byteLength !== rowCount) {
+      throw new RangeError(
+        `fromColumns("${name}"): validity length (${input.validity.byteLength}) must equal rowCount (${rowCount})`,
+      );
+    }
+    const status = lib.symbols.bp_df_append_binary_col(
+      dfHandle,
+      bufPtr(nameBytes),
+      BigInt(nameBytes.byteLength),
+      input.isUtf8 ? 1 : 0,
+      bufPtr(input.offsets),
+      BigInt(input.offsets.length),
+      bufPtr(input.data),
+      BigInt(input.data.byteLength),
+      input.validity ? bufPtr(input.validity) : null,
+      BigInt(input.validity?.byteLength ?? 0),
     );
     checkStatus(status, `fromColumns("${name}")`);
     return;
@@ -587,7 +637,13 @@ export class DataFrame extends NativeHandle {
     opts?: UnixDateOptions,
   ): DataFrame {
     const lib = getNativeLib();
-    const payload = encodeJson({ source, target, format, unit: opts?.unit });
+    const payload = encodeJson({
+      source,
+      target,
+      format,
+      unit: opts?.unit,
+      inputFormat: opts?.inputFormat,
+    });
     const h = lib.symbols.bp_df_with_unix_date(
       this.handle,
       bufPtr(payload),
@@ -809,6 +865,77 @@ export class DataFrame extends NativeHandle {
   /** Custom Bun/Node REPL (`Bun.inspect` / `console.log(df)`) inspector delegating to the shared table formatter. */
   [Symbol.for("nodejs.util.inspect.custom")](): string {
     return formatDataFrameTable(this);
+  }
+
+  /**
+   * Computes a deterministic native profile of this `DataFrame`, separating measured
+   * statistics (`stats`) from heuristic recommendations (`advisory`).
+   * Skips `Binary` (WKB) value scans by default; pass `{ sampleRows }` for large tables.
+   */
+  profile(opts?: ProfileOptions): DataFrameProfile {
+    const lib = getNativeLib();
+    const optsBytes = encodeJson(opts);
+    const json = readOwnedString((outPtr, outLen) =>
+      lib.symbols.bp_df_profile_json(
+        this.handle,
+        bufPtr(optsBytes),
+        optsBytes.byteLength,
+        outPtr,
+        outLen,
+      ),
+    );
+    return JSON.parse(json) as DataFrameProfile;
+  }
+
+  /**
+   * Returns a human-readable summary `DataFrame` (column, dtype, role, non_null, null_pct,
+   * unique, min, max, mean) backed by `df.profile()`. Dispose the returned frame with `using`.
+   */
+  describe(opts?: ProfileOptions): DataFrame {
+    const p = this.profile(opts);
+    const fmtBound = (v: unknown): string | null =>
+      v === undefined || v === null ? null : typeof v === "string" ? v : String(v);
+    const meanVals = new Float64Array(p.columns.length);
+    const meanValid = new Uint8Array(p.columns.length);
+    const uniqueVals = new Float64Array(p.columns.length);
+    const uniqueValid = new Uint8Array(p.columns.length);
+    const nullPctVals = new Float64Array(p.columns.length);
+    const nonNullVals = new Float64Array(p.columns.length);
+
+    for (let i = 0; i < p.columns.length; i++) {
+      const s = p.columns[i].stats;
+      nonNullVals[i] = s.nonNullCount;
+      nullPctVals[i] = Math.round(s.nullPct * 10000) / 100;
+      if (s.uniqueCount !== undefined) {
+        uniqueVals[i] = s.uniqueCount;
+        uniqueValid[i] = 1;
+      }
+      if (s.mean !== undefined) {
+        meanVals[i] = s.mean;
+        meanValid[i] = 1;
+      }
+    }
+
+    return DataFrame.fromColumns({
+      column: p.columns.map((c) => c.name),
+      dtype: p.columns.map((c) => c.dtype),
+      role: p.columns.map((c) => c.advisory.suggestedRole),
+      non_null: nonNullVals,
+      null_pct: nullPctVals,
+      unique: { data: uniqueVals, validity: uniqueValid },
+      min: p.columns.map((c) => fmtBound(c.stats.min)),
+      max: p.columns.map((c) => fmtBound(c.stats.max)),
+      mean: { data: meanVals, validity: meanValid },
+    });
+  }
+
+  /**
+   * Validates this `DataFrame` against a JSON-serializable `DataContract` (structural
+   * column rules, statistical bounds, and restricted-SQL row predicates), returning a
+   * typed `ValidationReport` with per-check failure counts and optional sample rows.
+   */
+  validate(contract: DataContract): ValidationReport {
+    return validateDataFrame(this, contract);
   }
 
   /**

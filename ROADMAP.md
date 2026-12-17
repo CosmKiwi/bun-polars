@@ -1,6 +1,6 @@
 # Roadmap
 
-This document tracks shipped milestones (`0.1.x` → `0.2.3`) and planned work for `@cosmkiwi/bun-polars` and `@cosmkiwi/edge-spatial-wasm`. With `0.2.0`–`0.2.3` production hardening, upstream audits, and exploratory/AI-native DX complete, the next milestones (`0.2.x`) focus on **data profiling & contracts, Polars 2.2 SQL/streaming parity, and spatial completeness**.
+This document tracks shipped milestones (`0.1.x` → `0.2.4`) and planned work for `@cosmkiwi/bun-polars` and `@cosmkiwi/edge-spatial-wasm`. With `0.2.0`–`0.2.4` production hardening, exploratory/AI-native DX, profiling/contracts, and out-of-core streaming complete, the next milestones (`0.2.5`–`0.2.6`) focus on **spatial geometry completeness and proximity indexes**.
 
 ---
 
@@ -78,33 +78,39 @@ Added zero-Rust-risk exploratory inspection, REPL formatting, uniform scalar acc
 
 ---
 
-## `0.2.x` — Profiling, Streaming & Spatial Completeness (Next)
+## `0.2.4` — Data Profiling, Contracts & Out-of-Core Streaming (Shipped)
+
+Expanded `@cosmkiwi/bun-polars` from a columnar SQL engine into a full data-quality, profiling, and out-of-core streaming runtime:
+
+- **Deterministic Native Profiling & Lazy Previews (`df.profile()`, `df.describe()`, `lf.head()`, `lf.collectPreview()`, `lf.show()`):**
+  - `df.profile(opts?)` returns a versioned `DataFrameProfile` (`schemaVersion: "1.0"`) separating `metadata` (`exact` vs. deterministic strided `sampled`), measured `stats` (`nullCount`, `nullPct`, `uniqueCount`, `uniquenessRatio`, finite `min`/`max`/`mean`/`std`, anomaly counts `nanCount`/`infCount`/`emptyStringCount`, exact null-aware Shannon entropy `entropyBits`/`entropyNorm`, deterministic tie-broken `topK`), and heuristic `advisory` (`suggestedRole`, `reasons[]`, `edgeHints[]` including `lon`/`lat` coordinate candidates). Skips `Binary` (WKB) value scans by default.
+  - Added `df.describe()` (summary `DataFrame`), lazy `lf.head(n)`, bounded eager `lf.collectPreview({ limit })`, and `lf.show(limit)`.
+- **SQL-Backed Data Contracts & Drift Detection (`df.validate()`, `diffProfile()`):**
+  - `df.validate(contract)` separates structural, statistical, and tightly validated `policy: "restricted"` SQL row checks into a typed `ValidationReport` with per-check `failureCount` and JSON-safe `sampleRows`.
+  - Pure-TS `diffProfile(baseline, current, tolerances)` (zero native dependency, default `"warn"` severity) detects schema changes, row-count swings, null/uniqueness drift, and configurable sentinel flooding.
+- **Native Polars 2.2 `QueryParams` & SQL Dialect Coverage:**
+  - Wired `SQLContext::execute_with_params()` (`QueryParams::Positional` / `QueryParams::Named`) supporting `?`, `$1`, `$name`, and `:name` with zero double-parsing in `trusted` mode while preserving fail-closed `sqlparser` AST + native file-access guards in `restricted` mode.
+  - Added contract tests for `PIVOT`, `COPY (...) TO` (trusted vs. restricted), and time-series `DATE_TRUNC` + `INTERVAL` YoY queries.
+- **Packed Columnar Ingestion, Expanded `withUnixDate()` & Out-of-Core Streaming:**
+  - Added `PackedBinaryColumnInput` (`{ offsets: Uint32Array, data: Uint8Array, validity?, isUtf8? }`) to `DataFrame.fromColumns()` with strict offset, bounds, UTF-8, and 4 GB validation.
+  - Expanded `withUnixDate()` with `"yyyymmdd_str"`, `"year_month_u16"`, `"year"`, and explicit `inputFormat` (`"auto" | "epoch" | "iso" | "yyyymmdd"`).
+  - Added `LazyFrame.scanNdjson(path)`, `LazyFrame.sinkCsv(path, opts?)`, `LazyFrame.sinkNdjson(path)`, and true out-of-core `LazyFrame.iterBatches(opts?)` (`sink_batches` + 1-batch channel backpressure + immediate cancellation/disposal on `break` or error).
+
+---
+
+## `0.2.x` — Spatial Completeness & Proximity Indexes (Next: `0.2.5`–`0.2.6`)
 
 - **Opt-In Local AX Call-Trace Logging (`BUN_POLARS_TRACE`):**
-  - Strictly opt-in, off-by-default append-only JSONL trace (`BUN_POLARS_TRACE=path/to/trace.jsonl`, single boolean check when disabled) recording only `{ ts, fn, topic?, ok, err?, ms }` (zero row values, arguments, or file paths) to empirically measure proactive vs. reactive `help()` usage and agent error recovery.
+  - Strictly opt-in, off-by-default append-only JSONL trace (`BUN_POLARS_TRACE=path/to/trace.jsonl`, single boolean check when disabled) recording only `{ ts, session, category, fn, topic?, ok, err?, ms }` (direct public calls only, zero row values, arguments, or file paths) to empirically measure proactive vs. reactive `help()` usage and agent error recovery.
 - **Spatial Proximity, Centroids & Geometry Prep (`cosmkiwi-spatial-core`, native + `wasm32`):**
   - Zero new crate dependencies (`geo`, `rstar`, `wkb_io`), compiling cleanly to both multi-threaded native `bun:ffi` (`rayon`) and single-threaded `wasm32`:
-    - `mode: "dominant"` on line-to-polygon allocation (1:1 highest-share `poly_id` per `row_idx`, plus mixed `Point` + `LineString` WKB support alongside `weights` and `clipped`).
-    - `df.simplify(geomCol, tolerance, { algorithm?: "rdp" | "vw", preserveTopology? })` (`geo::Simplify` / `geo::SimplifyVwPreserve`) and `df.geometryBounds(geomCol)` (parallel WKB pass returning contiguous `min_x, min_y, max_x, max_y`) to support JS-free vector tile preparation.
+    - `mode: "dominant"` on line-to-polygon allocation (1:1 highest-share `poly_id` per `row_idx`, deterministic tie-breaking, plus mixed `Point` + `LineString` WKB support alongside `weights` and `clipped`).
+    - `df.geometryBounds(geomCol)` (parallel WKB pass returning contiguous `minX, minY, maxX, maxY` typed arrays) and `df.simplify(geomCol, tolerance, { algorithm?: "rdp" | "vw", preserveTopology? })` (`geo::Simplify` / `geo::SimplifyVwPreserve`) to support JS-free vector tile preparation.
     - `df.polygonCentroids(geomCol, { mode?: "centroid" | "interior_point" })` — parallel `geo::Centroid` and guaranteed-interior `geo::InteriorPoint` extraction returning contiguous TypedArrays or WKB points.
-    - `SpatialIndex.nearest(xs, ys, { maxDistanceMeters?, crsMode? })` — R-Tree nearest-polygon lookup (`k=1`) using latitude-compensated `cos(lat)` pruning and exact geometry distance verification (not bounding-box distance alone).
+    - General entity-graph ergonomics on `NetworkGraph.fromEdges()`: optional `weightCol` alongside `lengthCol` (defaulting to unit weight `1.0` for hop-only / non-GIS entity, k-NN, and contagion graphs).
     - `PointIndex` (`fromCoords` / `fromWkb`, `nearest`, `withinTolerance`) — point-to-nearest-point and radius lookups via `rstar` for reverse-geocoding and point-enrichment workloads.
-    - `LineIndex` (`fromWkb` / `fromParquetCached`, `nearest`, `withinTolerance`) — point-to-nearest-line and corridor/buffer searches returning flat TypedArrays / CSR pair tables (`line_id`, `distance_m`, snapped `snap_x`/`snap_y`, and `0.0..1.0` linear-referencing `fraction`), plus direct snapping of external point demands onto `NetworkGraph` edges.
-    - General entity-graph ergonomics on `NetworkGraph.fromEdges()`: optional edge weights (defaulting to unit weight `1.0` for hop-only / non-GIS entity, k-NN, and contagion graphs).
-- **Native Scalar Helpers, Lazy I/O & Columnar Ergonomics:**
-  - Expand `withUnixDate()` to handle mixed numeric epoch-ms (including `0`), numeric strings, ISO-8601 strings, and nulls/blanks across `YYYYMMDD` (`UInt32` & `Utf8`), `(year << 4) | month` (`UInt16`), and `year`-only (`UInt16`).
-  - Add packed binary & UTF-8 column ingestion (`{ offsets: Uint32Array, data: Uint8Array, validity?: Uint8Array, isUtf8?: boolean }`) to `DataFrame.fromColumns()` for zero-row-object WKB and large-text ingestion.
-  - Add file-backed `LazyFrame.scanNdjson(path)` (`LazyJsonLineReader`, zero new features).
-- **Polars 2.2 SQL Enhancements (`COPY TO`, `PIVOT`, Native `QueryParams`, Views/Macros):**
-  - Adopt Polars 2.2's native `SQLContext::execute_with_params()` (`QueryParams::Positional` / `QueryParams::Named`) for zero-reparse bind parameters and `?` placeholder support.
-  - Contract tests for `COPY (...) TO`, `PIVOT`, SQL views/macros, and time-series `DATE_TRUNC` + `INTERVAL` / YoY window queries.
-- **Data Profiling & SQL-Backed Contracts (DX + AX):**
-  - `df.profile(opts?)` — single-pass Rust Polars aggregation returning a compact JSON `DataFrameProfile` (`nullCount`, `nullPct`, `uniqueCount`, `uniquenessRatio`, `min`, `max`, `topK`, and frequency-based Shannon entropy `entropyBits` / `entropyNorm` via `unique_counts().entropy(2.0, true)`, skipping `Binary` WKB columns by default and supporting deterministic `sampleRows` on >10M-row tables, plus advisory `suggestedRole` / `edgeHints`).
-  - `df.validate(contract)` — pure-TypeScript validator over a JSON-serializable `DataContract` (structural column rules + restricted SQL boolean predicates such as `"valid_to >= valid_from"`) compiled into a single batched `policy: "restricted"` SQL pass + `df.profile()`, returning a `ValidationReport` with failure counts and sample offending rows.
-  - `diffProfile(baseline, current, tolerances)` — pure-TypeScript drift comparison over two `DataFrameProfile` JSON snapshots (defaulting to `"warn"` severity) to catch sentinel flooding, join fan-outs, and schema/cardinality drift.
-- **Additional Streaming Batches & Sinks:**
-  - Expose true out-of-core streaming batches via `LazyFrame.iterBatches()` (`LazyFrame::collect_batches`) so TS binary packers can stream multi-GB queries without materializing the full `DataFrame`.
-  - Add `LazyFrame.sinkCsv()` and `LazyFrame.sinkNdjson()` alongside `sinkParquet()` for out-of-core high-cardinality exports.
+    - `SpatialIndex.nearest(xs, ys, { maxDistanceMeters?, crsMode? })` — R-Tree nearest-polygon lookup (`k=1`) using CRS-specific conservative distance bounds (`cos(max(|lat|))` with large-extent/antimeridian fallback) and exact geometry distance verification.
+    - `LineIndex` (`fromWkb` / `fromParquetCached`, `nearest`, `withinTolerance`) — point-to-nearest-line and corridor/buffer searches returning flat TypedArrays / CSR pair tables (`line_id`, `distance_m`, snapped `snap_x`/`snap_y`, and `0.0..1.0` linear-referencing `fraction`), plus decoupled demand-to-edge snapping for `NetworkGraph`.
 
 ---
 

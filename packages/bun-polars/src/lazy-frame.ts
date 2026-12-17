@@ -1,3 +1,4 @@
+import { ptr } from "bun:ffi";
 import {
   bufPtr,
   checkHandle,
@@ -5,6 +6,7 @@ import {
   encodeJson,
   encodeUtf8,
   getNativeLib,
+  readLastError,
   readOwnedString,
 } from "./ffi.js";
 import { NativeHandle } from "./handle.js";
@@ -12,12 +14,16 @@ import { help as helpLookup } from "./help.js";
 import type { DataFrame } from "./data-frame.js";
 import type {
   CollectOptions,
+  CollectPreviewOptions,
   ConcatOptions,
   CsvOptions,
   DType,
+  FormatTableOptions,
   HelpOptions,
   HelpResult,
+  IterBatchesOptions,
   SchemaField,
+  SinkCsvOptions,
   SqlOptions,
   WriteParquetOptions,
 } from "./types.js";
@@ -60,6 +66,14 @@ export class LazyFrame extends NativeHandle {
     const pathBytes = encodeUtf8(singlePath);
     const h = lib.symbols.bp_scan_parquet(bufPtr(pathBytes), BigInt(pathBytes.byteLength));
     return new LazyFrame(checkHandle(h, `LazyFrame.scanParquet("${singlePath}")`));
+  }
+
+  /** Lazily scans an NDJSON (newline-delimited JSON) file from disk. */
+  static scanNdjson(path: string): LazyFrame {
+    const lib = getNativeLib();
+    const pathBytes = encodeUtf8(path);
+    const h = lib.symbols.bp_scan_ndjson(bufPtr(pathBytes), BigInt(pathBytes.byteLength));
+    return new LazyFrame(checkHandle(h, `LazyFrame.scanNdjson("${path}")`));
   }
 
   static scanCsv(path: string, opts?: CsvOptions): LazyFrame {
@@ -242,6 +256,38 @@ export class LazyFrame extends NativeHandle {
     return dataFrameCtor(checkHandle(h, "LazyFrame.collect"));
   }
 
+  /**
+   * Returns a new `LazyFrame` limited to the first `n` rows (stays purely lazy — does not execute).
+   */
+  head(n = 10): LazyFrame {
+    if (!Number.isInteger(n) || n < 0) {
+      throw new RangeError(`LazyFrame.head(): n must be a non-negative integer, got ${n}`);
+    }
+    return this.sql(`SELECT * FROM self LIMIT ${n}`);
+  }
+
+  /**
+   * Explicitly executes a bounded preview plan (default `limit: 10`, `engine: "in-memory"`)
+   * and returns the materialized preview `DataFrame` (dispose with `using`).
+   */
+  collectPreview(opts?: CollectPreviewOptions): DataFrame {
+    const limit = opts?.limit ?? 10;
+    const engine = opts?.engine ?? "in-memory";
+    using limited = this.head(limit);
+    return limited.collect({ engine });
+  }
+
+  /**
+   * Executes a bounded preview plan (`limit` rows), prints the formatted table preview,
+   * immediately disposes the temporary preview `DataFrame`, and returns `this` (`LazyFrame`).
+   * Note: unlike `lf.head(n)` (purely lazy), `lf.show()` triggers a bounded execution.
+   */
+  show(limit = 10, opts?: Omit<FormatTableOptions, "maxRows">): this {
+    using preview = this.collectPreview({ limit });
+    preview.show(limit, opts);
+    return this;
+  }
+
   /** Streams this `LazyFrame` directly to a Parquet file on disk. */
   sinkParquet(path: string, opts?: WriteParquetOptions): void {
     const lib = getNativeLib();
@@ -255,6 +301,84 @@ export class LazyFrame extends NativeHandle {
       BigInt(optsBytes.byteLength),
     );
     checkStatus(status, `LazyFrame.sinkParquet("${path}")`);
+  }
+
+  /** Streams this `LazyFrame` directly to a CSV file on disk. */
+  sinkCsv(path: string, opts?: SinkCsvOptions): void {
+    const lib = getNativeLib();
+    const pathBytes = encodeUtf8(path);
+    const optsBytes = encodeJson(opts);
+    const status = lib.symbols.bp_sink_csv(
+      this.handle,
+      bufPtr(pathBytes),
+      BigInt(pathBytes.byteLength),
+      bufPtr(optsBytes),
+      BigInt(optsBytes.byteLength),
+    );
+    checkStatus(status, `LazyFrame.sinkCsv("${path}")`);
+  }
+
+  /** Streams this `LazyFrame` directly to an NDJSON file on disk. */
+  sinkNdjson(path: string): void {
+    const lib = getNativeLib();
+    const pathBytes = encodeUtf8(path);
+    const status = lib.symbols.bp_sink_ndjson(
+      this.handle,
+      bufPtr(pathBytes),
+      BigInt(pathBytes.byteLength),
+    );
+    checkStatus(status, `LazyFrame.sinkNdjson("${path}")`);
+  }
+
+  /**
+   * Streams this `LazyFrame` out-of-core in bounded `DataFrame` batches backed by Polars
+   * `sink_batches` with 1-batch channel backpressure.
+   *
+   * **Ownership & disposal contract:** Each yielded `DataFrame` is automatically disposed
+   * before the next batch is pulled (or on normal completion, early `break`, or exception).
+   * Breaking out of the loop or disposing the generator immediately cancels and joins the
+   * native streaming worker, leaking zero handles.
+   */
+  *iterBatches(opts?: IterBatchesOptions): Generator<DataFrame, void, void> {
+    if (!dataFrameCtor) {
+      throw new Error("DataFrame factory not initialized");
+    }
+    const lib = getNativeLib();
+    const optsBytes = encodeJson(opts);
+    const streamHandle = checkHandle(
+      lib.symbols.bp_lf_iter_batches_open(
+        this.handle,
+        bufPtr(optsBytes),
+        BigInt(optsBytes.byteLength),
+      ),
+      "LazyFrame.iterBatches",
+    );
+
+    const outHandleBuf = new BigUint64Array(1);
+    let currentBatch: DataFrame | null = null;
+    try {
+      while (true) {
+        const code = lib.symbols.bp_batch_stream_next(streamHandle, ptr(outHandleBuf));
+        if (code === 0) {
+          break;
+        }
+        if (code < 0) {
+          const err = readLastError();
+          throw new Error(
+            err ? `LazyFrame.iterBatches: ${err}` : "LazyFrame.iterBatches: native stream error",
+          );
+        }
+        currentBatch = dataFrameCtor(outHandleBuf[0]);
+        yield currentBatch;
+        currentBatch.dispose();
+        currentBatch = null;
+      }
+    } finally {
+      if (currentBatch !== null) {
+        currentBatch.dispose();
+      }
+      lib.symbols.bp_dispose_handle(streamHandle);
+    }
   }
 
   /**

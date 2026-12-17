@@ -6,6 +6,7 @@ static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 pub mod abi;
 pub mod export;
 pub mod polars_compat;
+pub mod profile;
 pub mod registry;
 pub mod scalars;
 pub mod spatial_bridge;
@@ -271,6 +272,111 @@ pub unsafe extern "C" fn bp_sink_parquet(
         let lf = registry::clone_as_lazy(lf_handle)?;
         polars_compat::sink_parquet(lf, path, &opts)
     })
+}
+
+/// Lazily scans an NDJSON (newline-delimited JSON) file from disk, returning a `LazyFrame` handle.
+///
+/// # Safety
+/// `path_ptr` must be valid for `path_len` UTF-8 bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_scan_ndjson(path_ptr: *const u8, path_len: usize) -> u64 {
+    abi::ffi_try_handle(|| unsafe {
+        let path = abi::read_str(path_ptr, path_len)?;
+        let lf = polars_compat::scan_ndjson(path)?;
+        Ok(registry::insert(HandleEntry::LazyFrame(Box::new(lf))))
+    })
+}
+
+/// Streams a `LazyFrame` directly to a CSV file on disk.
+///
+/// # Safety
+/// Input pointers must be valid for their respective byte lengths.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_sink_csv(
+    lf_handle: u64,
+    path_ptr: *const u8,
+    path_len: usize,
+    opts_ptr: *const u8,
+    opts_len: usize,
+) -> i32 {
+    abi::ffi_try(|| unsafe {
+        let path = abi::read_str(path_ptr, path_len)?;
+        let opts: polars_compat::SinkCsvOpts = abi::read_optional_json(opts_ptr, opts_len)?;
+        let lf = registry::clone_as_lazy(lf_handle)?;
+        polars_compat::sink_csv(lf, path, &opts)
+    })
+}
+
+/// Streams a `LazyFrame` directly to an NDJSON file on disk.
+///
+/// # Safety
+/// Input pointers must be valid for their respective byte lengths.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_sink_ndjson(
+    lf_handle: u64,
+    path_ptr: *const u8,
+    path_len: usize,
+) -> i32 {
+    abi::ffi_try(|| unsafe {
+        let path = abi::read_str(path_ptr, path_len)?;
+        let lf = registry::clone_as_lazy(lf_handle)?;
+        polars_compat::sink_ndjson(lf, path)
+    })
+}
+
+/// Opens an out-of-core streaming `BatchStream` over a `LazyFrame`, returning its handle.
+///
+/// # Safety
+/// `opts_ptr` (if non-null) must be valid for `opts_len` UTF-8 JSON bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_lf_iter_batches_open(
+    lf_handle: u64,
+    opts_ptr: *const u8,
+    opts_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| unsafe {
+        let opts: polars_compat::IterBatchesOpts = abi::read_optional_json(opts_ptr, opts_len)?;
+        let lf = registry::clone_as_lazy(lf_handle)?;
+        let stream = polars_compat::open_batch_stream(lf, &opts)?;
+        Ok(registry::insert(HandleEntry::BatchStream(stream)))
+    })
+}
+
+/// Pulls the next `DataFrame` batch from a `BatchStream` handle.
+/// Returns `1` when a batch handle is written to `*out_df_handle`, `0` on clean EOF, `-1` on error.
+///
+/// # Safety
+/// `out_df_handle` must be a valid, non-null writable pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_batch_stream_next(stream_handle: u64, out_df_handle: *mut u64) -> i32 {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if out_df_handle.is_null() {
+            return Err("out_df_handle pointer is null".to_string());
+        }
+        match registry::next_batch(stream_handle)? {
+            Some(df) => {
+                let h = registry::insert(HandleEntry::DataFrame(df));
+                unsafe { *out_df_handle = h };
+                Ok(1)
+            }
+            None => {
+                unsafe { *out_df_handle = 0 };
+                Ok(0)
+            }
+        }
+    }));
+
+    match result {
+        Ok(Ok(code)) => code,
+        Ok(Err(msg)) => {
+            abi::set_last_error(msg);
+            -1
+        }
+        Err(_) => {
+            abi::set_last_error("Rust panic crossed FFI boundary in bp_batch_stream_next");
+            -1
+        }
+    }
 }
 
 /// Creates an empty `DataFrame` handle for incremental columnar construction (`fromColumns`).
@@ -645,6 +751,25 @@ pub unsafe extern "C" fn bp_df_with_unix_date(
         let opts: scalars::UnixDateOpts = abi::read_json(opts_ptr, opts_len)?;
         let out_df = registry::with_df(df_handle, |df| scalars::with_unix_date(df, &opts))?;
         Ok(registry::insert(HandleEntry::DataFrame(out_df)))
+    })
+}
+
+/// Profiles a `DataFrame`, writing a JSON `DataFrameProfile` to `(out_ptr, out_len)`.
+///
+/// # Safety
+/// `opts_ptr` (if non-null) must be valid for `opts_len` bytes; `out_ptr` and `out_len` must be non-null writable pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_df_profile_json(
+    df_handle: u64,
+    opts_ptr: *const u8,
+    opts_len: usize,
+    out_ptr: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    abi::ffi_try(|| unsafe {
+        let opts: profile::ProfileOpts = abi::read_optional_json(opts_ptr, opts_len)?;
+        let json = registry::with_df(df_handle, |df| profile::profile_df(df, &opts))?;
+        abi::write_owned_bytes(json.into_bytes(), out_ptr, out_len)
     })
 }
 

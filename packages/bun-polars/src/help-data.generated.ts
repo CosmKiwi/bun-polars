@@ -55,6 +55,20 @@ export const HELP_ITEMS: readonly HelpItem[] = [
     "returns": "LazyFrame"
   },
   {
+    "name": "scanNdjson",
+    "owner": "LazyFrame",
+    "kind": "method",
+    "description": "Lazily scans an NDJSON (newline-delimited JSON) file from disk.",
+    "signature": "static scanNdjson(path: string): LazyFrame",
+    "parameters": [
+      {
+        "name": "path",
+        "type": "string"
+      }
+    ],
+    "returns": "LazyFrame"
+  },
+  {
     "name": "scanCsv",
     "owner": "LazyFrame",
     "kind": "method",
@@ -173,6 +187,54 @@ export const HELP_ITEMS: readonly HelpItem[] = [
     ]
   },
   {
+    "name": "head",
+    "owner": "LazyFrame",
+    "kind": "method",
+    "description": "Returns a new `LazyFrame` limited to the first `n` rows (stays purely lazy — does not execute).",
+    "signature": "head(n?): LazyFrame",
+    "parameters": [
+      {
+        "name": "n",
+        "optional": true
+      }
+    ],
+    "returns": "LazyFrame"
+  },
+  {
+    "name": "collectPreview",
+    "owner": "LazyFrame",
+    "kind": "method",
+    "description": "Explicitly executes a bounded preview plan (default `limit: 10`, `engine: \"in-memory\"`) and returns the materialized preview `DataFrame` (dispose with `using`).",
+    "signature": "collectPreview(opts?: CollectPreviewOptions): DataFrame",
+    "parameters": [
+      {
+        "name": "opts",
+        "type": "CollectPreviewOptions",
+        "optional": true
+      }
+    ],
+    "returns": "DataFrame"
+  },
+  {
+    "name": "show",
+    "owner": "LazyFrame",
+    "kind": "method",
+    "description": "Executes a bounded preview plan (`limit` rows), prints the formatted table preview, immediately disposes the temporary preview `DataFrame`, and returns `this` (`LazyFrame`). Note: unlike `lf.head(n)` (purely lazy), `lf.show()` triggers a bounded execution.",
+    "signature": "show(limit?, opts?: Omit<FormatTableOptions, \"maxRows\">): this",
+    "parameters": [
+      {
+        "name": "limit",
+        "optional": true
+      },
+      {
+        "name": "opts",
+        "type": "Omit<FormatTableOptions, \"maxRows\">",
+        "optional": true
+      }
+    ],
+    "returns": "this"
+  },
+  {
     "name": "sinkParquet",
     "owner": "LazyFrame",
     "kind": "method",
@@ -190,6 +252,54 @@ export const HELP_ITEMS: readonly HelpItem[] = [
       }
     ],
     "returns": "void"
+  },
+  {
+    "name": "sinkCsv",
+    "owner": "LazyFrame",
+    "kind": "method",
+    "description": "Streams this `LazyFrame` directly to a CSV file on disk.",
+    "signature": "sinkCsv(path: string, opts?: SinkCsvOptions): void",
+    "parameters": [
+      {
+        "name": "path",
+        "type": "string"
+      },
+      {
+        "name": "opts",
+        "type": "SinkCsvOptions",
+        "optional": true
+      }
+    ],
+    "returns": "void"
+  },
+  {
+    "name": "sinkNdjson",
+    "owner": "LazyFrame",
+    "kind": "method",
+    "description": "Streams this `LazyFrame` directly to an NDJSON file on disk.",
+    "signature": "sinkNdjson(path: string): void",
+    "parameters": [
+      {
+        "name": "path",
+        "type": "string"
+      }
+    ],
+    "returns": "void"
+  },
+  {
+    "name": "iterBatches",
+    "owner": "LazyFrame",
+    "kind": "method",
+    "description": "Streams this `LazyFrame` out-of-core in bounded `DataFrame` batches backed by Polars `sink_batches` with 1-batch channel backpressure. **Ownership & disposal contract:** Each yielded `DataFrame` is automatically disposed before the next batch is pulled (or on normal completion, early `break`, or exception). Breaking out of the loop or disposing the generator immediately cancels and joins the native streaming worker, leaking zero handles.",
+    "signature": "iterBatches(opts?: IterBatchesOptions): Generator<DataFrame, void, void>",
+    "parameters": [
+      {
+        "name": "opts",
+        "type": "IterBatchesOptions",
+        "optional": true
+      }
+    ],
+    "returns": "Generator<DataFrame, void, void>"
   },
   {
     "name": "help",
@@ -673,6 +783,50 @@ export const HELP_ITEMS: readonly HelpItem[] = [
     "examples": [
       "df.show(10); // prints aligned ASCII table and returns df"
     ]
+  },
+  {
+    "name": "profile",
+    "owner": "DataFrame",
+    "kind": "method",
+    "description": "Computes a deterministic native profile of this `DataFrame`, separating measured statistics (`stats`) from heuristic recommendations (`advisory`). Skips `Binary` (WKB) value scans by default; pass `{ sampleRows }` for large tables.",
+    "signature": "profile(opts?: ProfileOptions): DataFrameProfile",
+    "parameters": [
+      {
+        "name": "opts",
+        "type": "ProfileOptions",
+        "optional": true
+      }
+    ],
+    "returns": "DataFrameProfile"
+  },
+  {
+    "name": "describe",
+    "owner": "DataFrame",
+    "kind": "method",
+    "description": "Returns a human-readable summary `DataFrame` (column, dtype, role, non_null, null_pct, unique, min, max, mean) backed by `df.profile()`. Dispose the returned frame with `using`.",
+    "signature": "describe(opts?: ProfileOptions): DataFrame",
+    "parameters": [
+      {
+        "name": "opts",
+        "type": "ProfileOptions",
+        "optional": true
+      }
+    ],
+    "returns": "DataFrame"
+  },
+  {
+    "name": "validate",
+    "owner": "DataFrame",
+    "kind": "method",
+    "description": "Validates this `DataFrame` against a JSON-serializable `DataContract` (structural column rules, statistical bounds, and restricted-SQL row predicates), returning a typed `ValidationReport` with per-check failure counts and optional sample rows.",
+    "signature": "validate(contract: DataContract): ValidationReport",
+    "parameters": [
+      {
+        "name": "contract",
+        "type": "DataContract"
+      }
+    ],
+    "returns": "ValidationReport"
   },
   {
     "name": "help",
@@ -1177,6 +1331,28 @@ export const HELP_ITEMS: readonly HelpItem[] = [
     "description": "Exports this graph to a compact binary CSR `.graph.bin` artifact for edge WASM.",
     "signature": "toCsr(): Uint8Array",
     "returns": "Uint8Array"
+  },
+  {
+    "name": "diffProfile",
+    "kind": "function",
+    "description": "Pure-TypeScript drift comparator over two `DataFrameProfile` JSON snapshots. Defaults to `\"warn\"` severity and supports configurable sentinel lists for detecting sentinel flooding, schema changes, join fan-outs, and null/cardinality drift. Works deterministically without loading the native Rust FFI binary.",
+    "signature": "diffProfile(baseline: DataFrameProfile, current: DataFrameProfile, tolerances?: ProfileDriftTolerances): ProfileDiffReport",
+    "parameters": [
+      {
+        "name": "baseline",
+        "type": "DataFrameProfile"
+      },
+      {
+        "name": "current",
+        "type": "DataFrameProfile"
+      },
+      {
+        "name": "tolerances",
+        "type": "ProfileDriftTolerances",
+        "optional": true
+      }
+    ],
+    "returns": "ProfileDiffReport"
   },
   {
     "name": "help",

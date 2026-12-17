@@ -55,6 +55,27 @@ const pkg = JSON.parse(
   readFileSync(join(ROOT, "packages/bun-polars/package.json"), "utf8"),
 ) as { version: string };
 
+function resolveDocVersion(): string {
+  const fromEnv = process.env.RELEASE_VERSION?.replace(/^v(?=\d)/, "").trim();
+  if (fromEnv) return fromEnv;
+  try {
+    const proc = Bun.spawnSync(["git", "describe", "--tags", "--abbrev=0"], {
+      cwd: ROOT,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    if (proc.exitCode === 0) {
+      const tag = new TextDecoder().decode(proc.stdout).trim().replace(/^v(?=\d)/, "");
+      if (tag) return tag;
+    }
+  } catch {
+    // fallback to package.json
+  }
+  return pkg.version;
+}
+
+const docVersion = resolveDocVersion();
+
 mkdirSync(GUIDES_OUT_DIR, { recursive: true });
 
 // 1. Copy raw Markdown guides into docs-site/guides/
@@ -67,7 +88,7 @@ for (const meta of GUIDES) {
 }
 
 // 2. Write concise AX-focused llms.txt to docs-site/llms.txt and packages/bun-polars/llms.txt
-const llmsTxt = `# @cosmkiwi/bun-polars (v${pkg.version})
+const llmsTxt = `# @cosmkiwi/bun-polars (v${docVersion})
 
 > Native Rust Polars 2.x SQL / LazyFrame, geospatial (rstar R-Tree, geo clipping, earcut triangulation), and network connectivity (native CSR + .graph.bin) engine for Bun (\`bun:ffi\`, Bun >= 1.2) and Edge/Browser runtimes (\`@cosmkiwi/edge-spatial-wasm\`, single-threaded \`wasm32\`).
 
@@ -166,7 +187,7 @@ writeFileSync(PKG_LLMS_PATH, llmsTxt, "utf8");
 
 // 3. Write docs-site/llms-full.txt
 const sections: string[] = [
-  `# @cosmkiwi/bun-polars v${pkg.version} — Complete Documentation & Type Reference\n`,
+  `# @cosmkiwi/bun-polars v${docVersion} — Complete Documentation & Type Reference\n`,
   readFileSync(join(ROOT, "README.md"), "utf8").trim(),
   ...guideContents.map(({ content }) => content),
 ];
@@ -318,6 +339,7 @@ const HELP_SOURCE_FILES = [
   "views.ts",
   "spatial.ts",
   "network.ts",
+  "validate.ts",
   "help.ts",
 ];
 
@@ -332,7 +354,13 @@ for (const file of HELP_SOURCE_FILES) {
   for (const stmt of sf.statements) {
     if (ts.isFunctionDeclaration(stmt) && isExported(stmt) && stmt.name && stmt.body) {
       const name = stmt.name.text;
-      if (name === "registerDataFrameFactory") continue;
+      if (
+        name === "registerDataFrameFactory" ||
+        name === "assertSafePredicateExpr" ||
+        name === "validateDataFrame"
+      ) {
+        continue;
+      }
       if (seenKeys.has(name)) continue;
       seenKeys.add(name);
       const params = extractParams(stmt.parameters, sf);

@@ -171,6 +171,7 @@ fn resolve_placeholder(raw: &str, params: Option<&SqlParams>) -> Result<Expr, St
 struct SqlPolicyVisitor<'a> {
     restricted: bool,
     params: Option<&'a SqlParams>,
+    bind_placeholders: bool,
 }
 
 impl VisitorMut for SqlPolicyVisitor<'_> {
@@ -242,7 +243,8 @@ impl VisitorMut for SqlPolicyVisitor<'_> {
             canonicalize_data_type(data_type);
         }
 
-        if let Expr::Value(val_with_span) = expr
+        if self.bind_placeholders
+            && let Expr::Value(val_with_span) = expr
             && let Value::Placeholder(ph) = &val_with_span.value
         {
             match resolve_placeholder(ph, self.params) {
@@ -271,8 +273,26 @@ fn may_contain_portable_cast_alias(query: &str) -> bool {
 ///   portable cast alias keyword (`UINT8`..`UINT64`, `STRING`, `TEXT`) appears in the query;
 ///   any match falls through to the exact AST `VisitorMut` pass so literals/comments are handled safely.
 pub fn prepare_sql(query: &str, opts: &SqlOptions) -> Result<String, String> {
+    prepare_sql_inner(query, opts, true)
+}
+
+/// Prepares `query` for Polars 2.2's native `SQLContext::execute_with_params()`.
+///
+/// - Under `SqlPolicy::Restricted`, always runs the full fail-closed `sqlparser` AST gate
+///   while preserving placeholders (`?`, `$1`, `$name`, `:name`) for native `QueryParams`.
+/// - Under `SqlPolicy::Trusted`, skips redundant pre-parsing unless `UINT8` cast
+///   canonicalization is needed (zero double-parsing even with bind parameters).
+pub fn prepare_sql_for_execution(query: &str, opts: &SqlOptions) -> Result<String, String> {
+    prepare_sql_inner(query, opts, false)
+}
+
+fn prepare_sql_inner(
+    query: &str,
+    opts: &SqlOptions,
+    bind_placeholders: bool,
+) -> Result<String, String> {
     if opts.policy == SqlPolicy::Trusted
-        && opts.params.is_none()
+        && (!bind_placeholders || opts.params.is_none())
         && !may_contain_portable_cast_alias(query)
     {
         return Ok(query.to_string());
@@ -284,10 +304,11 @@ pub fn prepare_sql(query: &str, opts: &SqlOptions) -> Result<String, String> {
     let mut statements = match parsed {
         Ok(stmts) => stmts,
         Err(err) => {
-            if opts.policy == SqlPolicy::Restricted || opts.params.is_some() {
+            if opts.policy == SqlPolicy::Restricted || (bind_placeholders && opts.params.is_some())
+            {
                 return Err(format!("SQL parse failed: {err}"));
             }
-            // Trusted mode with no bind parameters: pass through verbatim to Polars SQLContext.
+            // Trusted mode: pass through verbatim to Polars SQLContext.
             return Ok(query.to_string());
         }
     };
@@ -310,6 +331,7 @@ pub fn prepare_sql(query: &str, opts: &SqlOptions) -> Result<String, String> {
     let mut visitor = SqlPolicyVisitor {
         restricted: opts.policy == SqlPolicy::Restricted,
         params: opts.params.as_ref(),
+        bind_placeholders,
     };
 
     if let ControlFlow::Break(err) = statements.visit(&mut visitor) {

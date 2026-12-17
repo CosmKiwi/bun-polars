@@ -6,12 +6,15 @@
 
 use std::fs::File;
 use std::io::Cursor;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver};
+use std::thread::JoinHandle;
 
 use polars::polars_utils::compression::{GzipLevel, ZstdLevel};
 use polars::prelude::*;
-use polars::sql::SQLContext;
+use polars::sql::{QueryParams, SQLContext};
 use serde::{Deserialize, Serialize};
 
 /// Returns the resolved `polars` crate version captured at build time.
@@ -216,6 +219,160 @@ pub fn write_parquet(
     writer.finish(df).map(|_| ()).map_err(|e| e.to_string())
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SinkCsvOpts {
+    pub separator: Option<String>,
+    pub include_header: Option<bool>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IterBatchesOpts {
+    pub batch_size: Option<usize>,
+    pub maintain_order: Option<bool>,
+    pub engine: Option<String>,
+}
+
+/// Out-of-core streaming batch iterator backed by Polars `LazyFrame::sink_batches`
+/// with a bounded `sync_channel(1)` for backpressure and immediate cancellation on drop.
+pub struct BatchStream {
+    recv: Option<Receiver<Result<DataFrame, String>>>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl BatchStream {
+    pub fn next_batch(&mut self) -> Result<Option<DataFrame>, String> {
+        let Some(recv) = self.recv.as_ref() else {
+            return Ok(None);
+        };
+        match recv.recv() {
+            Ok(Ok(df)) => Ok(Some(df)),
+            Ok(Err(err)) => {
+                self.close();
+                Err(err)
+            }
+            Err(_) => {
+                self.close();
+                Ok(None)
+            }
+        }
+    }
+
+    pub fn close(&mut self) {
+        // Drop receiver first so any blocked `send()` in the producer wakes up immediately
+        // and exits cleanly before joining the worker thread.
+        self.recv.take();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+impl Drop for BatchStream {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+pub fn scan_ndjson(path: &str) -> Result<LazyFrame, String> {
+    LazyJsonLineReader::new(PlRefPath::new(path))
+        .finish()
+        .map_err(|e| e.to_string())
+}
+
+pub fn sink_csv(lf: LazyFrame, path: &str, opts: &SinkCsvOpts) -> Result<(), String> {
+    let mut csv_opts = CsvWriterOptions::default();
+    if let Some(sep) = &opts.separator {
+        let bytes = sep.as_bytes();
+        if bytes.len() != 1 {
+            return Err(format!(
+                "CSV separator must be a single ASCII byte, got '{sep}'"
+            ));
+        }
+        Arc::make_mut(&mut csv_opts.serialize_options).separator = bytes[0];
+    }
+    if let Some(inc) = opts.include_header {
+        csv_opts.include_header = inc;
+    }
+    let dest = SinkDestination::File {
+        target: SinkTarget::Path(PlRefPath::new(path)),
+    };
+    let format = FileWriteFormat::Csv(csv_opts);
+    lf.sink(dest, format, UnifiedSinkArgs::default())
+        .map_err(|e| e.to_string())?
+        .collect_with_engine(Engine::Streaming)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+pub fn sink_ndjson(lf: LazyFrame, path: &str) -> Result<(), String> {
+    let dest = SinkDestination::File {
+        target: SinkTarget::Path(PlRefPath::new(path)),
+    };
+    let format = FileWriteFormat::NDJson(NDJsonWriterOptions::default());
+    lf.sink(dest, format, UnifiedSinkArgs::default())
+        .map_err(|e| e.to_string())?
+        .collect_with_engine(Engine::Streaming)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+pub fn open_batch_stream(lf: LazyFrame, opts: &IterBatchesOpts) -> Result<BatchStream, String> {
+    let engine = match opts.engine.as_deref().unwrap_or("streaming") {
+        "auto" => Engine::Auto,
+        "streaming" => Engine::Streaming,
+        "in-memory" => Engine::InMemory,
+        other => {
+            return Err(format!(
+                "unsupported iterBatches engine '{other}' (expected 'auto', 'streaming', or 'in-memory')"
+            ));
+        }
+    };
+    let maintain_order = opts.maintain_order.unwrap_or(true);
+    let chunk_size = match opts.batch_size {
+        Some(0) => return Err("iterBatches batchSize must be >= 1".to_string()),
+        Some(n) => NonZeroUsize::new(n),
+        None => None,
+    };
+
+    let (send, recv) = mpsc::sync_channel::<Result<DataFrame, String>>(1);
+    let err_send = send.clone();
+    let ldf = lf
+        .sink_batches(
+            PlanCallback::new(move |df: DataFrame| {
+                // Returning Ok(true) signals Polars to stop execution immediately when receiver closes.
+                let closed = send.send(Ok(df)).is_err();
+                Ok(closed)
+            }),
+            maintain_order,
+            chunk_size,
+        )
+        .map_err(|e| e.to_string())?;
+
+    let worker = std::thread::spawn(move || {
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ldf.collect_with_engine(engine)
+        }));
+        match outcome {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => {
+                let _ = err_send.send(Err(e.to_string()));
+            }
+            Err(_) => {
+                let _ = err_send.send(Err(
+                    "Polars streaming worker panicked during iterBatches".to_string()
+                ));
+            }
+        }
+    });
+
+    Ok(BatchStream {
+        recv: Some(recv),
+        worker: Some(worker),
+    })
+}
+
 pub fn sink_parquet(lf: LazyFrame, path: &str, opts: &WriteParquetOpts) -> Result<(), String> {
     let compression = parse_parquet_compression(opts)?;
     if opts.row_group_size == Some(0) {
@@ -297,13 +454,49 @@ pub fn sql_execute(
     )
 }
 
+fn param_value_to_scalar(val: &crate::sql_policy::SqlParamValue) -> Result<Scalar, String> {
+    use crate::sql_policy::SqlParamValue;
+    match val {
+        SqlParamValue::Null => Ok(Scalar::null(DataType::Null)),
+        SqlParamValue::Bool(b) => Ok(Scalar::from(*b)),
+        SqlParamValue::Int(n) => Ok(Scalar::from(*n)),
+        SqlParamValue::Float(f) => {
+            if !f.is_finite() {
+                return Err(format!("SQL bind parameter float must be finite, got {f}"));
+            }
+            Ok(Scalar::from(*f))
+        }
+        SqlParamValue::String(s) => Ok(Scalar::from(PlSmallStr::from_str(s))),
+    }
+}
+
+fn to_polars_query_params(params: &crate::sql_policy::SqlParams) -> Result<QueryParams, String> {
+    use crate::sql_policy::SqlParams;
+    match params {
+        SqlParams::Positional(values) => {
+            let mut scalars = Vec::with_capacity(values.len());
+            for v in values {
+                scalars.push(param_value_to_scalar(v)?);
+            }
+            Ok(QueryParams::Positional(scalars))
+        }
+        SqlParams::Named(map) => {
+            let mut out = PlHashMap::with_capacity(map.len());
+            for (k, v) in map {
+                out.insert(PlSmallStr::from_str(k), param_value_to_scalar(v)?);
+            }
+            Ok(QueryParams::Named(out))
+        }
+    }
+}
+
 pub fn sql_execute_with_opts(
     self_lf: Option<LazyFrame>,
     named_tables: Vec<(String, LazyFrame)>,
     query: &str,
     opts: &crate::sql_policy::SqlOptions,
 ) -> Result<LazyFrame, String> {
-    let prepared = crate::sql_policy::prepare_sql(query, opts)?;
+    let prepared = crate::sql_policy::prepare_sql_for_execution(query, opts)?;
     let mut ctx = SQLContext::new();
     if opts.policy == crate::sql_policy::SqlPolicy::Restricted {
         ctx = ctx.with_file_reads(false).with_file_writes(false);
@@ -314,7 +507,13 @@ pub fn sql_execute_with_opts(
     for (name, lf) in named_tables {
         ctx.register(&name, lf);
     }
-    ctx.execute(&prepared).map_err(|e| e.to_string())
+    if let Some(params) = &opts.params {
+        let qp = to_polars_query_params(params)?;
+        ctx.execute_with_params(&prepared, &qp)
+            .map_err(|e| e.to_string())
+    } else {
+        ctx.execute(&prepared).map_err(|e| e.to_string())
+    }
 }
 
 pub fn schema_fields(df: &DataFrame) -> Vec<SchemaField> {

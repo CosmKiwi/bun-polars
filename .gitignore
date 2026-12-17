@@ -22,6 +22,7 @@ Thumbs.db
 # Logs & temp
 *.log
 tmp/
+.local/
 .env
 .env.*
 

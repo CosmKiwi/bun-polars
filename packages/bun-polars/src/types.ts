@@ -77,21 +77,39 @@ export interface SqlOptions {
    * Positional (`$1`, `$2`, ...) or named (`$name`, `:name`) bind parameters
    * substituted safely at the AST literal level.
    */
-  params?: readonly SqlParamValue[] | Record<string, SqlParamValue>;
+  params?: SqlParams;
 }
+
+export type SqlParams = readonly SqlParamValue[] | Record<string, SqlParamValue>;
 
 export interface Hash64Options {
   separator?: string;
   nullSentinel?: string;
 }
 
-export type UnixDateFormat = "yyyymmdd" | "year_month";
+export type UnixDateFormat =
+  | "yyyymmdd"
+  | "yyyymmdd_str"
+  | "year_month"
+  | "year_month_u16"
+  | "year";
 
 export type UnixDateUnit = "auto" | "s" | "ms";
+
+export type UnixDateInputFormat = "auto" | "epoch" | "iso" | "yyyymmdd";
 
 export interface UnixDateOptions {
   /** Epoch unit override: `"auto"` (default), `"s"`, or `"ms"` (use `"ms"` for 1970–1973 ms timestamps). */
   unit?: UnixDateUnit;
+  /**
+   * Explicit string input parsing policy:
+   * - `"auto"` (default): blank → null, ISO `YYYY-MM-DD...` → calendar date, 8-digit `YYYYMMDD`
+   *   (when `unit === "auto"`) → calendar date, otherwise numeric epoch string.
+   * - `"epoch"`: always parse numeric strings as Unix epoch (`unit`).
+   * - `"iso"`: only parse ISO-8601 `YYYY-MM-DD...` prefixes.
+   * - `"yyyymmdd"`: only parse 8-digit `YYYYMMDD` calendar strings.
+   */
+  inputFormat?: UnixDateInputFormat;
 }
 
 export interface ToTypedArrayOptions {
@@ -130,9 +148,21 @@ export interface NullableTypedArrayInput {
   validity?: Uint8Array;
 }
 
+export interface PackedBinaryColumnInput {
+  /** Monotonic `u32` byte offsets of length `rowCount + 1`, starting at `0` (4 GB payload limit). */
+  offsets: Uint32Array;
+  /** Contiguous raw byte payload (`<= 4,294,967,295` bytes). */
+  data: Uint8Array;
+  /** Optional dense validity mask (`1` = valid, `0` = null) of length `rowCount`. */
+  validity?: Uint8Array;
+  /** When `true`, validates UTF-8 and ingests as `String`; otherwise ingests as `Binary` (default `false`). */
+  isUtf8?: boolean;
+}
+
 export type ColumnInput =
   | NumericTypedArray
   | NullableTypedArrayInput
+  | PackedBinaryColumnInput
   | readonly (number | null | undefined)[]
   | readonly (bigint | null | undefined)[]
   | readonly (boolean | null | undefined)[]
@@ -268,4 +298,226 @@ export interface HelpResult {
   version: string;
   topic?: string;
   items: HelpItem[];
+}
+
+export interface ProfileOptions {
+  /** Optional subset of columns to profile (default: all columns). */
+  columns?: readonly string[];
+  /** Number of top frequent non-null values to return per column (default `5`, max `50`). */
+  topK?: number;
+  /**
+   * Optional deterministic sample size. When `sampleRows < df.height`, profiles an
+   * evenly-strided deterministic sample and sets `metadata.sampled = true`.
+   */
+  sampleRows?: number;
+  /** When `true`, profiles `Binary` columns instead of skipping their values (default `false`). */
+  includeBinary?: boolean;
+}
+
+export interface ProfileMetadata {
+  totalRows: number;
+  profiledRows: number;
+  columnCount: number;
+  sampled: boolean;
+  sampleRows?: number;
+  method: "exact" | "sampled";
+}
+
+export interface TopKEntry {
+  value: unknown;
+  count: number;
+  pct: number;
+}
+
+/** Deterministic measured column statistics returned by `df.profile()`. */
+export interface ColumnStats {
+  nullCount: number;
+  nullPct: number;
+  nonNullCount: number;
+  skipped: boolean;
+  uniqueCount?: number;
+  uniquenessRatio?: number;
+  min?: unknown;
+  max?: unknown;
+  mean?: number;
+  std?: number;
+  nanCount?: number;
+  infCount?: number;
+  emptyStringCount?: number;
+  entropyBits?: number;
+  entropyNorm?: number;
+  topK?: TopKEntry[];
+}
+
+export type SuggestedColumnRole =
+  | "identifier"
+  | "category"
+  | "measure"
+  | "date"
+  | "geometry"
+  | "boolean"
+  | "text"
+  | "nested"
+  | "empty"
+  | "unknown";
+
+/** Heuristic, explicitly non-authoritative recommendations derived from `stats`. */
+export interface ColumnAdvisory {
+  suggestedRole: SuggestedColumnRole;
+  reasons: string[];
+  edgeHints: string[];
+}
+
+export interface ColumnProfile {
+  name: string;
+  dtype: string;
+  stats: ColumnStats;
+  advisory: ColumnAdvisory;
+}
+
+export interface DataFrameProfile {
+  schemaVersion: string;
+  metadata: ProfileMetadata;
+  columns: ColumnProfile[];
+}
+
+export interface CollectPreviewOptions {
+  /** Maximum rows to collect (default `10`). */
+  limit?: number;
+  /** Execution engine for the bounded preview (default `"in-memory"`). */
+  engine?: "auto" | "streaming" | "in-memory";
+}
+
+export interface SinkCsvOptions {
+  /** Single-byte ASCII field delimiter (default `","`). */
+  separator?: string;
+  /** Whether to emit the CSV header row (default `true`). */
+  includeHeader?: boolean;
+}
+
+export interface IterBatchesOptions {
+  /** Target number of rows per yielded batch (optional; defaults to Polars streaming chunk size). */
+  batchSize?: number;
+  /** Preserve input batch order (default `true`). */
+  maintainOrder?: boolean;
+  /** Execution engine (default `"streaming"`). */
+  engine?: "auto" | "streaming" | "in-memory";
+}
+
+export interface ColumnContractRule {
+  /** Column name to validate. */
+  column: string;
+  /** Whether the column must exist in the `DataFrame` (default `true`). */
+  required?: boolean;
+  /** Expected Polars dtype (exact match or case-insensitive prefix, e.g. `"Int32"`, `"datetime"`). */
+  dtype?: string | readonly string[];
+  /** When `false`, fails if `nullCount > 0`. */
+  nullable?: boolean;
+  /** Maximum allowed null fraction (`0..1`). */
+  maxNullPct?: number;
+  /** When `true`, fails if non-null values contain duplicates (`uniqueCount < nonNullCount`). */
+  unique?: boolean;
+  /** Minimum allowed measured numeric value (`stats.min >= min`). */
+  min?: number;
+  /** Maximum allowed measured numeric value (`stats.max <= max`). */
+  max?: number;
+  /** Exact set of allowed non-null scalar values (validated via restricted SQL). */
+  allowedValues?: readonly (string | number | boolean)[];
+  /** When `true`, fails if `stats.nanCount > 0`. */
+  noNaN?: boolean;
+  /** When `true`, fails if `stats.infCount > 0`. */
+  noInf?: boolean;
+  /** When `true`, fails if `stats.emptyStringCount > 0`. */
+  noEmptyStrings?: boolean;
+}
+
+export interface RowPredicateRule {
+  /** Human-readable check name reported in `ValidationReport.checks`. */
+  name: string;
+  /**
+   * Restricted boolean SQL expression evaluated per row (e.g. `"valid_to >= valid_from"`
+   * or `"amount >= $min_amount"`). Rows where the expression evaluates to `FALSE` or `NULL`
+   * are counted as failures.
+   */
+  expr: string;
+  /** Optional AST bind parameters (`$1` or `$name`) for this predicate. */
+  params?: SqlParams;
+  /** Maximum offending sample rows to return when failures occur (default `5`, `0` to disable). */
+  sampleLimit?: number;
+}
+
+export interface DataContract {
+  /** Optional contract identifier echoed in `ValidationReport.contractName`. */
+  name?: string;
+  /** Minimum required row count. */
+  minRows?: number;
+  /** Maximum allowed row count. */
+  maxRows?: number;
+  /** Structural and statistical column rules. */
+  columns?: readonly ColumnContractRule[];
+  /** Row-level restricted SQL boolean predicates. */
+  rowChecks?: readonly RowPredicateRule[];
+  /** Optional options forwarded to `df.profile()`. */
+  profileOpts?: ProfileOptions;
+}
+
+export type ValidationCheckKind = "structural" | "statistical" | "row";
+
+export interface ValidationCheckResult {
+  name: string;
+  kind: ValidationCheckKind;
+  column?: string;
+  passed: boolean;
+  failureCount: number;
+  message?: string;
+  sampleRows?: Record<string, unknown>[];
+}
+
+export interface ValidationReport {
+  valid: boolean;
+  contractName?: string;
+  rowCount: number;
+  checks: ValidationCheckResult[];
+  profile: DataFrameProfile;
+}
+
+export interface ProfileDriftTolerances {
+  /** Max allowed relative row-count change vs. baseline (e.g. `0.25` for ±25%). */
+  maxRowCountDeltaPct?: number;
+  /** Max allowed increase in `nullPct` vs. baseline (e.g. `0.05` for +5pp). */
+  maxNullPctDelta?: number;
+  /** Max allowed absolute change in `uniquenessRatio` vs. baseline (e.g. `0.15`). */
+  maxUniquenessDelta?: number;
+  /**
+   * Configurable sentinel values to monitor for sentinel flooding (e.g. `["", "UNKNOWN", "N/A", -1]`).
+   */
+  sentinels?: readonly (string | number | boolean)[];
+  /** Max allowed increase in a configured sentinel's frequency share (`0..1`, default `0.05`). */
+  maxSentinelPctDelta?: number;
+  /** Default severity for emitted drift findings (default `"warn"`). */
+  severity?: "warn" | "error";
+}
+
+export type ProfileDriftKind =
+  | "schema_missing_column"
+  | "schema_added_column"
+  | "dtype_changed"
+  | "row_count_drift"
+  | "null_rate_drift"
+  | "uniqueness_drift"
+  | "sentinel_flooding";
+
+export interface ProfileDriftFinding {
+  severity: "warn" | "error";
+  kind: ProfileDriftKind;
+  column?: string;
+  message: string;
+  baseline?: unknown;
+  current?: unknown;
+}
+
+export interface ProfileDiffReport {
+  drifted: boolean;
+  severity: "warn" | "error";
+  findings: ProfileDriftFinding[];
 }
