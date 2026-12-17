@@ -11,6 +11,7 @@ import {
 } from "./ffi.js";
 import type {
   BinaryBuffersResult,
+  ColumnScalar,
   DType,
   NumericTypedArray,
   ToTypedArrayOptions,
@@ -78,11 +79,33 @@ export class Column {
   readonly name: string;
   readonly dtype: DType;
   readonly #getHandle: () => bigint;
+  readonly #getCell: ((index: number) => ColumnScalar) | undefined;
 
-  constructor(name: string, dtype: DType, getHandle: () => bigint) {
+  constructor(
+    name: string,
+    dtype: DType,
+    getHandle: () => bigint,
+    getCell?: (index: number) => ColumnScalar,
+  ) {
     this.name = name;
     this.dtype = dtype;
     this.#getHandle = getHandle;
+    this.#getCell = getCell;
+  }
+
+  /**
+   * Returns the scalar value at row `index` (`number | bigint | boolean | string | Uint8Array | null`).
+   * Supports negative indexes (`-1` for the last row) and throws `RangeError` when out of bounds.
+   * Binary values return an independently owned `Uint8Array` copy.
+   *
+   * Note: O(1) slice in Rust — ideal for spot reads and small loops. For millions of rows,
+   * use `toTypedArray()`, `toStringView()`, `toBinaryView()`, or `df.toColumnar()`.
+   */
+  get(index: number): ColumnScalar {
+    if (!this.#getCell) {
+      throw new Error(`Column("${this.name}").get() requires a parent DataFrame`);
+    }
+    return this.#getCell(index);
   }
 
   /**

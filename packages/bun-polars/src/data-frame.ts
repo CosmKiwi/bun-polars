@@ -13,23 +13,36 @@ import {
   scalarU64Scratch,
   toOwnedArrayBuffer,
 } from "./ffi.js";
+import { formatDataFrameTable } from "./format.js";
 import { NativeHandle } from "./handle.js";
+import { help as helpLookup } from "./help.js";
 import { LazyFrame, registerDataFrameFactory } from "./lazy-frame.js";
+import {
+  isTypedArrayDType,
+  readRowCell,
+  readSingleNativeScalar,
+} from "./scalar.js";
 import type { SpatialIndex } from "./spatial.js";
 import type {
   AllocateLineOptions,
   Bounds,
   ColumnInput,
+  ColumnScalar,
   ConcatOptions,
   CsvOptions,
   DType,
+  FormatTableOptions,
   GeometryLengthOptions,
   Hash64Options,
+  HelpOptions,
+  HelpResult,
   NullableTypedArrayInput,
   NumericTypedArray,
   ReadParquetOptions,
   SchemaField,
   SqlOptions,
+  ToRowsOptions,
+  ToTypedArrayOptions,
   TriangulationBuffers,
   TypedArrayResult,
   UnixDateFormat,
@@ -720,12 +733,166 @@ export class DataFrame extends NativeHandle {
     return rows[0];
   }
 
+  /**
+   * Materializes a small or sliced `DataFrame` into JS row objects (`Record<string, unknown>[]`).
+   * Slices `offset` and `limit` in Rust before extracting columns so large DataFrames are never
+   * fully materialized.
+   *
+   * Defaults to `jsonSafe: true` (`Int64`/`UInt64` → decimal strings, `Date`/`Datetime` → ISO-8601,
+   * non-finite floats → `null`, `Binary` → `<Binary N bytes>` preview) so `JSON.stringify()` never
+   * throws or loses 64-bit precision. Pass `{ jsonSafe: false }` for native `bigint` / `Uint8Array`
+   * values. For multi-million-row extraction, use `df.toColumnar()` instead.
+   */
+  toRows(opts?: ToRowsOptions): Record<string, unknown>[] {
+    const height = this.height;
+    const offset = opts?.offset ?? 0;
+    const limit = opts?.limit;
+    const jsonSafe = opts?.jsonSafe ?? true;
+
+    if (!Number.isInteger(offset) || offset < 0) {
+      throw new RangeError(`DataFrame.toRows(): offset must be a non-negative integer, got ${offset}`);
+    }
+    if (limit !== undefined && (!Number.isInteger(limit) || limit < 0)) {
+      throw new RangeError(`DataFrame.toRows(): limit must be a non-negative integer, got ${limit}`);
+    }
+
+    const remaining = Math.max(0, height - offset);
+    const count = limit === undefined ? remaining : Math.min(remaining, limit);
+    if (count === 0) return [];
+
+    const fields = this.schemaFields;
+    const allColumnar = fields.every(
+      (f) => f.dtype === "String" || f.dtype === "Binary" || isTypedArrayDType(f.dtype),
+    );
+
+    if (!allColumnar) {
+      // Fallback for nested/complex dtypes (List, Struct, Decimal, etc.): Rust JSON slice
+      return this.rows(offset, count);
+    }
+
+    const extractFrom = (target: DataFrame): Record<string, unknown>[] => {
+      const cols = target.toColumnar();
+      const out: Record<string, unknown>[] = new Array(count);
+      for (let i = 0; i < count; i++) {
+        const rec: Record<string, unknown> = {};
+        for (const f of fields) {
+          rec[f.name] = readRowCell(cols[f.name], f.dtype, i, jsonSafe);
+        }
+        out[i] = rec;
+      }
+      return out;
+    };
+
+    if (offset === 0 && count === height) {
+      return extractFrom(this);
+    }
+    using sliced = this.slice(offset, count);
+    return extractFrom(sliced);
+  }
+
+  /**
+   * Returns a Polars-style aligned ASCII/Unicode table preview of this `DataFrame`
+   * without materializing the full table. Pure (no side effects).
+   */
+  toString(opts?: FormatTableOptions): string {
+    return formatDataFrameTable(this, opts);
+  }
+
+  /**
+   * Prints a Polars-style aligned table preview to stdout and returns `this` for chaining.
+   */
+  show(limit = 10, opts?: Omit<FormatTableOptions, "maxRows">): this {
+    console.log(this.toString({ ...opts, maxRows: limit }));
+    return this;
+  }
+
+  /** Custom Bun/Node REPL (`Bun.inspect` / `console.log(df)`) inspector delegating to the shared table formatter. */
+  [Symbol.for("nodejs.util.inspect.custom")](): string {
+    return formatDataFrameTable(this);
+  }
+
+  /**
+   * Returns interactive API help for `DataFrame` (or a specific `DataFrame` method).
+   * Pass `{ format: "json" }` for a structured `HelpResult`.
+   */
+  help(method?: string, opts?: { format?: "text" }): string;
+  help(method: string | undefined, opts: { format: "json" }): HelpResult;
+  help(method?: string, opts?: HelpOptions): string | HelpResult;
+  help(method?: string, opts?: HelpOptions): string | HelpResult {
+    return helpLookup(method ? `DataFrame.${method}` : "DataFrame", opts);
+  }
+
   getColumn(name: string): Column {
     const field = this.schemaFields.find((f) => f.name === name);
     if (!field) {
       throw new Error(`Column "${name}" not found in DataFrame`);
     }
-    return new Column(field.name, field.dtype, () => this.handle);
+    return new Column(field.name, field.dtype, () => this.handle, (index: number): ColumnScalar => {
+      const h = this.height;
+      if (!Number.isInteger(index)) {
+        throw new RangeError(`Column("${field.name}").get(): index must be an integer, got ${index}`);
+      }
+      const norm = index < 0 ? h + index : index;
+      if (norm < 0 || norm >= h) {
+        throw new RangeError(
+          `Column("${field.name}").get(${index}) out of bounds (height=${h})`,
+        );
+      }
+      if (field.dtype !== "String" && field.dtype !== "Binary" && !isTypedArrayDType(field.dtype)) {
+        return this.row(norm)[field.name] as ColumnScalar;
+      }
+      using one = this.slice(norm, 1);
+      const col = new Column(field.name, field.dtype, () => one.rawHandle);
+      const extracted: ColumnarValue =
+        field.dtype === "String"
+          ? col.toStringView()
+          : field.dtype === "Binary"
+            ? col.toBinaryView()
+            : col.toTypedArray();
+      return readSingleNativeScalar(extracted, field.dtype);
+    });
+  }
+
+  /**
+   * Shortcut for extracting a `String` column directly as a `StringView`.
+   * Throws `TypeError` if the column is not `String`.
+   */
+  getStringView(name: string): StringView {
+    const col = this.getColumn(name);
+    if (col.dtype !== "String") {
+      throw new TypeError(
+        `DataFrame.getStringView("${name}"): expected dtype "String", got "${col.dtype}"`,
+      );
+    }
+    return col.toStringView();
+  }
+
+  /**
+   * Shortcut for extracting a `Binary` column directly as a `BinaryView`.
+   * Throws `TypeError` if the column is not `Binary`.
+   */
+  getBinaryView(name: string): BinaryView {
+    const col = this.getColumn(name);
+    if (col.dtype !== "Binary") {
+      throw new TypeError(
+        `DataFrame.getBinaryView("${name}"): expected dtype "Binary", got "${col.dtype}"`,
+      );
+    }
+    return col.toBinaryView();
+  }
+
+  /**
+   * Shortcut for extracting a numeric, boolean, `Date`, or `Datetime` column directly as a `TypedArrayResult`.
+   * Throws `TypeError` if the column dtype cannot be extracted as a flat typed array.
+   */
+  getTypedArray(name: string, opts?: ToTypedArrayOptions): TypedArrayResult {
+    const col = this.getColumn(name);
+    if (!isTypedArrayDType(col.dtype)) {
+      throw new TypeError(
+        `DataFrame.getTypedArray("${name}"): dtype "${col.dtype}" cannot be extracted as a TypedArray`,
+      );
+    }
+    return col.toTypedArray(opts);
   }
 
   /**
@@ -748,26 +915,11 @@ export class DataFrame extends NativeHandle {
     const out: Record<string, ColumnarValue> = {};
     for (const f of targets) {
       const col = new Column(f.name, f.dtype, () => this.handle);
-      const dtypeLower = f.dtype.toLowerCase();
       if (f.dtype === "String") {
         out[f.name] = col.toStringView();
       } else if (f.dtype === "Binary") {
         out[f.name] = col.toBinaryView();
-      } else if (
-        f.dtype === "Boolean" ||
-        dtypeLower === "date" ||
-        dtypeLower.startsWith("datetime") ||
-        f.dtype === "UInt8" ||
-        f.dtype === "UInt16" ||
-        f.dtype === "UInt32" ||
-        f.dtype === "UInt64" ||
-        f.dtype === "Int8" ||
-        f.dtype === "Int16" ||
-        f.dtype === "Int32" ||
-        f.dtype === "Int64" ||
-        f.dtype === "Float32" ||
-        f.dtype === "Float64"
-      ) {
+      } else if (isTypedArrayDType(f.dtype)) {
         out[f.name] = col.toTypedArray();
       } else {
         throw new Error(

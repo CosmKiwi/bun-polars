@@ -10,9 +10,10 @@
 | :--- | :--- | :--- |
 | Multi-file ETL / large output | `LazyFrame.scanParquet(...).sql(...).sinkParquet(out, { compression: "zstd" })` | Streams in Rust; never materializes full table in JS |
 | Multi-table SQL query | `LazyFrame.sql(query, { orders, customers }, { policy, params })` | No separate `SQLContext` class to import |
-| Single scalar / 1-row summary | `df.row(0)` | Returns `Record<string, unknown>` immediately |
-| Small summary table (< 1,000 rows) | `df.rows(0, 50)` | Convenience `Record<string, unknown>[]` for logs/tables |
-| Millions of rows → JS / binary packer | `df.toColumnar(cols?)` + `StringView.equals(i, j)` | Bulk columnar buffers (single memcpy, zero row objects); dispose `df` right after |
+| Single scalar / 1-row summary | `df.row(0)` / `col.get(i)` | Returns `Record<string, unknown>` or typed scalar immediately (O(1) slice) |
+| Small summary / JSON / REPL preview | `df.toRows({ limit: 20 })` / `df.show()` | `toRows()` defaults to `jsonSafe: true` (safe for `JSON.stringify`, MCP, tables); `show()` prints aligned ASCII table |
+| Millions of rows → JS / binary packer | `df.toColumnar(cols?)` / `df.getStringView()` / `df.getTypedArray()` | Bulk columnar buffers (single memcpy, zero row objects); dispose `df` right after |
+| Interactive API discovery | `help(topic?, { format: "json" })` / `df.help()` / `lf.help()` | Versioned JSON metadata generated from TS/JSDoc; works without loading native binary |
 | Point-in-polygon / line allocation | `SpatialIndex.fromParquetCached(...)` + `df.allocateLineToPolygons(...)` | Parallel Rust `rstar` / `geo`; supports `weights` & `clipped` modes |
 | Network tracing / edge WASM | `NetworkGraph.fromWkb(...).toCsr()` → `@cosmkiwi/edge-spatial-wasm` | ~16 B/edge `.graph.bin`; loads 100k edges in ~1.3 ms in Workers/browsers |
 

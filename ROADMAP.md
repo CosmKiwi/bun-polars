@@ -70,7 +70,7 @@ Resolved all 28 findings from the internal and upstream dependency audits (`pola
 
 - **Exploratory & AI-Native DX (Discovery Alongside Bulk Columnar Speed):**
   - *Small-result inspection helpers* (building on existing `df.row(index)` and `df.rows(offset?, len?)`, while keeping `toColumnar()` as the bulk hot path):
-    - `df.toRows({ offset?, limit? })` — ergonomic options-object alias for materializing small/aggregated summaries (`console.table(df.toRows({ limit: 20 }))`).
+    - `df.toRows({ offset?, limit?, jsonSafe? })` — ergonomic options-object alias for materializing small/aggregated summaries (`console.table(df.toRows({ limit: 20 }))`), with JSON-safe normalization of `Date`/`Datetime` and `BigInt` (`Int64`/`UInt64`) values for MCP/HTTP payloads and headless table renderers.
     - `df.show(limit?)`, `df.toString()`, and `Bun.inspect.custom` — Polars-style aligned ASCII table preview (shape, column names, dtypes, first `N` rows) for immediate REPL/terminal feedback.
     - Uniform scalar access (`col.get(i)`) across numeric, boolean, string, and binary columns so generic inspection loops don't have to branch between `StringView.get(i)` and `{ data, validity }.data[i]` (pure TS wrappers, zero Rust FFI changes).
   - *Generated interactive `help()` & structured metadata:*
@@ -92,7 +92,7 @@ Resolved all 28 findings from the internal and upstream dependency audits (`pola
   - Add typed column-extractor shortcuts (e.g. `df.getStringView(name)`, `df.getBinaryView(name)`, and typed numeric accessors) to reduce manual casts when extracting columnar buffers.
 - **Polars 2.2 SQL Enhancements (`COPY TO`, `PIVOT`, Native `QueryParams`, Views/Macros):**
   - Adopt Polars 2.2's native `SQLContext::execute_with_params()` (`QueryParams::Positional` / `QueryParams::Named`) for zero-reparse bind parameters and `?` placeholder support.
-  - Contract tests for `COPY (...) TO`, `PIVOT`, and SQL views/macros.
+  - Contract tests for `COPY (...) TO`, `PIVOT`, SQL views/macros, and time-series `DATE_TRUNC` + `INTERVAL` / YoY window queries.
 - **Data Profiling & SQL-Backed Contracts (DX + AX):**
   - `df.profile(opts?)` — single-pass Rust Polars aggregation returning a compact JSON `DataFrameProfile` (`nullCount`, `nullPct`, `uniqueCount`, `uniquenessRatio`, `min`, `max`, `topK`, and frequency-based Shannon entropy `entropyBits` / `entropyNorm` via `unique_counts().entropy(2.0, true)`, skipping `Binary` WKB columns by default and supporting deterministic `sampleRows` on >10M-row tables, plus advisory `suggestedRole` / `edgeHints`).
   - `df.validate(contract)` — pure-TypeScript validator over a JSON-serializable `DataContract` (structural column rules + restricted SQL boolean predicates such as `"valid_to >= valid_from"`) compiled into a single batched `policy: "restricted"` SQL pass + `df.profile()`, returning a `ValidationReport` with failure counts and sample offending rows.

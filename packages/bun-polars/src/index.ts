@@ -3,6 +3,7 @@ import { checkStatus, getNativeLib, readOwnedString } from "./ffi.js";
 export { Column } from "./column.js";
 export { DataFrame, type ColumnarValue } from "./data-frame.js";
 export { NativeHandle } from "./handle.js";
+export { help } from "./help.js";
 export { LazyFrame } from "./lazy-frame.js";
 export { NetworkGraph } from "./network.js";
 export { SpatialIndex } from "./spatial.js";

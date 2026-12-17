@@ -207,3 +207,65 @@ export interface ShortestPathResult {
   edgeIndices: number[];
   totalCost: number;
 }
+
+/** Uniform scalar value returned by `Column.get(index)`. */
+export type ColumnScalar =
+  | number
+  | bigint
+  | boolean
+  | string
+  | Uint8Array
+  | null;
+
+export interface ToRowsOptions {
+  /** Starting row index (default `0`). */
+  offset?: number;
+  /** Maximum number of rows to materialize (default: all remaining rows). */
+  limit?: number;
+  /**
+   * When `true` (default), normalizes `Int64`/`UInt64` to decimal strings, `Date`/`Datetime`
+   * to ISO-8601 strings, non-finite floats (`NaN`, `±Infinity`) to `null`, and `Binary` to
+   * bounded previews so `JSON.stringify()` never throws or loses 64-bit precision.
+   * Set to `false` to preserve native `bigint` / `Uint8Array` / raw float values.
+   */
+  jsonSafe?: boolean;
+}
+
+export interface FormatTableOptions {
+  /** Maximum data rows to display before inserting a `…` ellipsis row (default `10`). */
+  maxRows?: number;
+  /** Maximum columns to display before inserting a `…` ellipsis column (default `12`). */
+  maxCols?: number;
+  /** Maximum character width per cell before UTF-8 truncation (default `32`). */
+  maxColWidth?: number;
+}
+
+export interface HelpOptions {
+  /** Output format: `"text"` (default, human-readable) or `"json"` (versioned `HelpResult` object). */
+  format?: "text" | "json";
+}
+
+export interface HelpParameter {
+  name: string;
+  type?: string;
+  optional?: boolean;
+  description?: string;
+}
+
+export interface HelpItem {
+  name: string;
+  owner?: string;
+  kind: "class" | "method" | "property" | "function";
+  description: string;
+  signature?: string;
+  parameters?: HelpParameter[];
+  returns?: string;
+  examples?: string[];
+  since?: string;
+}
+
+export interface HelpResult {
+  version: string;
+  topic?: string;
+  items: HelpItem[];
+}

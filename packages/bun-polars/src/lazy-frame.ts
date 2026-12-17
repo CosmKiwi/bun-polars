@@ -8,12 +8,15 @@ import {
   readOwnedString,
 } from "./ffi.js";
 import { NativeHandle } from "./handle.js";
+import { help as helpLookup } from "./help.js";
 import type { DataFrame } from "./data-frame.js";
 import type {
   CollectOptions,
   ConcatOptions,
   CsvOptions,
   DType,
+  HelpOptions,
+  HelpResult,
   SchemaField,
   SqlOptions,
   WriteParquetOptions,
@@ -252,5 +255,16 @@ export class LazyFrame extends NativeHandle {
       BigInt(optsBytes.byteLength),
     );
     checkStatus(status, `LazyFrame.sinkParquet("${path}")`);
+  }
+
+  /**
+   * Returns interactive API help for `LazyFrame` (or a specific `LazyFrame` method).
+   * Pass `{ format: "json" }` for a structured `HelpResult`.
+   */
+  help(method?: string, opts?: { format?: "text" }): string;
+  help(method: string | undefined, opts: { format: "json" }): HelpResult;
+  help(method?: string, opts?: HelpOptions): string | HelpResult;
+  help(method?: string, opts?: HelpOptions): string | HelpResult {
+    return helpLookup(method ? `LazyFrame.${method}` : "LazyFrame", opts);
   }
 }
