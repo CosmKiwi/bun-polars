@@ -55,6 +55,20 @@ export const HELP_ITEMS: readonly HelpItem[] = [
     "returns": "LazyFrame"
   },
   {
+    "name": "scanNdjson",
+    "owner": "LazyFrame",
+    "kind": "method",
+    "description": "Lazily scans an NDJSON (newline-delimited JSON) file from disk.",
+    "signature": "static scanNdjson(path: string): LazyFrame",
+    "parameters": [
+      {
+        "name": "path",
+        "type": "string"
+      }
+    ],
+    "returns": "LazyFrame"
+  },
+  {
     "name": "scanCsv",
     "owner": "LazyFrame",
     "kind": "method",
@@ -238,6 +252,54 @@ export const HELP_ITEMS: readonly HelpItem[] = [
       }
     ],
     "returns": "void"
+  },
+  {
+    "name": "sinkCsv",
+    "owner": "LazyFrame",
+    "kind": "method",
+    "description": "Streams this `LazyFrame` directly to a CSV file on disk.",
+    "signature": "sinkCsv(path: string, opts?: SinkCsvOptions): void",
+    "parameters": [
+      {
+        "name": "path",
+        "type": "string"
+      },
+      {
+        "name": "opts",
+        "type": "SinkCsvOptions",
+        "optional": true
+      }
+    ],
+    "returns": "void"
+  },
+  {
+    "name": "sinkNdjson",
+    "owner": "LazyFrame",
+    "kind": "method",
+    "description": "Streams this `LazyFrame` directly to an NDJSON file on disk.",
+    "signature": "sinkNdjson(path: string): void",
+    "parameters": [
+      {
+        "name": "path",
+        "type": "string"
+      }
+    ],
+    "returns": "void"
+  },
+  {
+    "name": "iterBatches",
+    "owner": "LazyFrame",
+    "kind": "method",
+    "description": "Streams this `LazyFrame` out-of-core in bounded `DataFrame` batches backed by Polars `sink_batches` with 1-batch channel backpressure. **Ownership & disposal contract:** Each yielded `DataFrame` is automatically disposed before the next batch is pulled (or on normal completion, early `break`, or exception). Breaking out of the loop or disposing the generator immediately cancels and joins the native streaming worker, leaking zero handles.",
+    "signature": "iterBatches(opts?: IterBatchesOptions): Generator<DataFrame, void, void>",
+    "parameters": [
+      {
+        "name": "opts",
+        "type": "IterBatchesOptions",
+        "optional": true
+      }
+    ],
+    "returns": "Generator<DataFrame, void, void>"
   },
   {
     "name": "help",

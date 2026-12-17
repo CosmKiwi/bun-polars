@@ -24,9 +24,11 @@ use std::sync::{Arc, OnceLock};
 
 use cosmkiwi_spatial_core::network::NetworkGraph;
 use cosmkiwi_spatial_core::spatial_index::SpatialIndex;
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use polars::prelude::{DataFrame, IntoLazy, LazyFrame};
 use slotmap::{DefaultKey, Key, KeyData, SlotMap};
+
+use crate::polars_compat::BatchStream;
 
 /// Native objects accepted by [`insert`] when registering a new FFI handle.
 pub enum HandleEntry {
@@ -34,6 +36,7 @@ pub enum HandleEntry {
     LazyFrame(Box<LazyFrame>),
     SpatialIndex(SpatialIndex),
     NetworkGraph(NetworkGraph),
+    BatchStream(BatchStream),
 }
 
 /// Internal `Arc`-owned native resource stored in the global `SlotMap`.
@@ -42,6 +45,7 @@ enum NativeResource {
     LazyFrame(Box<LazyFrame>),
     SpatialIndex(SpatialIndex),
     NetworkGraph(NetworkGraph),
+    BatchStream(Mutex<BatchStream>),
 }
 
 impl From<HandleEntry> for NativeResource {
@@ -51,6 +55,7 @@ impl From<HandleEntry> for NativeResource {
             HandleEntry::LazyFrame(lf) => Self::LazyFrame(lf),
             HandleEntry::SpatialIndex(idx) => Self::SpatialIndex(idx),
             HandleEntry::NetworkGraph(net) => Self::NetworkGraph(net),
+            HandleEntry::BatchStream(stream) => Self::BatchStream(Mutex::new(stream)),
         }
     }
 }
@@ -153,6 +158,15 @@ pub fn with_network<R>(
 /// Clones a `DataFrame` handle (cheap `Arc`-backed column clone) outside the global lock.
 pub fn clone_df(handle: u64) -> Result<DataFrame, String> {
     with_df(handle, |df| Ok(df.clone()))
+}
+
+/// Pulls the next `DataFrame` batch from a `BatchStream` handle without holding the global registry lock.
+pub fn next_batch(handle: u64) -> Result<Option<DataFrame>, String> {
+    let resource = get_resource(handle)?;
+    match resource.as_ref() {
+        NativeResource::BatchStream(stream_lock) => stream_lock.lock().next_batch(),
+        _ => Err(format!("handle {handle} is not a BatchStream")),
+    }
 }
 
 /// Clones either a `LazyFrame` or a `DataFrame` (converted via `.lazy()`) outside the global lock.

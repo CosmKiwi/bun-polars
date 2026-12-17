@@ -388,6 +388,22 @@ export interface CollectPreviewOptions {
   engine?: "auto" | "streaming" | "in-memory";
 }
 
+export interface SinkCsvOptions {
+  /** Single-byte ASCII field delimiter (default `","`). */
+  separator?: string;
+  /** Whether to emit the CSV header row (default `true`). */
+  includeHeader?: boolean;
+}
+
+export interface IterBatchesOptions {
+  /** Target number of rows per yielded batch (optional; defaults to Polars streaming chunk size). */
+  batchSize?: number;
+  /** Preserve input batch order (default `true`). */
+  maintainOrder?: boolean;
+  /** Execution engine (default `"streaming"`). */
+  engine?: "auto" | "streaming" | "in-memory";
+}
+
 export interface ColumnContractRule {
   /** Column name to validate. */
   column: string;

@@ -112,6 +112,26 @@ const FFI_SYMBOLS = {
     args: [FFIType.u64, FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64],
     returns: FFIType.i32,
   },
+  bp_scan_ndjson: {
+    args: [FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_sink_csv: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.i32,
+  },
+  bp_sink_ndjson: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.i32,
+  },
+  bp_lf_iter_batches_open: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_batch_stream_next: {
+    args: [FFIType.u64, FFIType.ptr],
+    returns: FFIType.i32,
+  },
   bp_df_empty: {
     args: [],
     returns: FFIType.u64,
