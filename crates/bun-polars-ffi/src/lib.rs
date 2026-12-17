@@ -6,6 +6,7 @@ static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 pub mod abi;
 pub mod export;
 pub mod polars_compat;
+pub mod profile;
 pub mod registry;
 pub mod scalars;
 pub mod spatial_bridge;
@@ -645,6 +646,25 @@ pub unsafe extern "C" fn bp_df_with_unix_date(
         let opts: scalars::UnixDateOpts = abi::read_json(opts_ptr, opts_len)?;
         let out_df = registry::with_df(df_handle, |df| scalars::with_unix_date(df, &opts))?;
         Ok(registry::insert(HandleEntry::DataFrame(out_df)))
+    })
+}
+
+/// Profiles a `DataFrame`, writing a JSON `DataFrameProfile` to `(out_ptr, out_len)`.
+///
+/// # Safety
+/// `opts_ptr` (if non-null) must be valid for `opts_len` bytes; `out_ptr` and `out_len` must be non-null writable pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_df_profile_json(
+    df_handle: u64,
+    opts_ptr: *const u8,
+    opts_len: usize,
+    out_ptr: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    abi::ffi_try(|| unsafe {
+        let opts: profile::ProfileOpts = abi::read_optional_json(opts_ptr, opts_len)?;
+        let json = registry::with_df(df_handle, |df| profile::profile_df(df, &opts))?;
+        abi::write_owned_bytes(json.into_bytes(), out_ptr, out_len)
     })
 }
 

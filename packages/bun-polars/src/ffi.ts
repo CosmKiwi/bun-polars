@@ -213,6 +213,10 @@ const FFI_SYMBOLS = {
     args: [FFIType.u64, FFIType.ptr, FFIType.u64],
     returns: FFIType.u64,
   },
+  bp_df_profile_json: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.ptr],
+    returns: FFIType.i32,
+  },
 
   // Columnar export
   bp_df_col_to_typed_array: {

@@ -269,3 +269,91 @@ export interface HelpResult {
   topic?: string;
   items: HelpItem[];
 }
+
+export interface ProfileOptions {
+  /** Optional subset of columns to profile (default: all columns). */
+  columns?: readonly string[];
+  /** Number of top frequent non-null values to return per column (default `5`, max `50`). */
+  topK?: number;
+  /**
+   * Optional deterministic sample size. When `sampleRows < df.height`, profiles an
+   * evenly-strided deterministic sample and sets `metadata.sampled = true`.
+   */
+  sampleRows?: number;
+  /** When `true`, profiles `Binary` columns instead of skipping their values (default `false`). */
+  includeBinary?: boolean;
+}
+
+export interface ProfileMetadata {
+  totalRows: number;
+  profiledRows: number;
+  columnCount: number;
+  sampled: boolean;
+  sampleRows?: number;
+  method: "exact" | "sampled";
+}
+
+export interface TopKEntry {
+  value: unknown;
+  count: number;
+  pct: number;
+}
+
+/** Deterministic measured column statistics returned by `df.profile()`. */
+export interface ColumnStats {
+  nullCount: number;
+  nullPct: number;
+  nonNullCount: number;
+  skipped: boolean;
+  uniqueCount?: number;
+  uniquenessRatio?: number;
+  min?: unknown;
+  max?: unknown;
+  mean?: number;
+  std?: number;
+  nanCount?: number;
+  infCount?: number;
+  emptyStringCount?: number;
+  entropyBits?: number;
+  entropyNorm?: number;
+  topK?: TopKEntry[];
+}
+
+export type SuggestedColumnRole =
+  | "identifier"
+  | "category"
+  | "measure"
+  | "date"
+  | "geometry"
+  | "boolean"
+  | "text"
+  | "nested"
+  | "empty"
+  | "unknown";
+
+/** Heuristic, explicitly non-authoritative recommendations derived from `stats`. */
+export interface ColumnAdvisory {
+  suggestedRole: SuggestedColumnRole;
+  reasons: string[];
+  edgeHints: string[];
+}
+
+export interface ColumnProfile {
+  name: string;
+  dtype: string;
+  stats: ColumnStats;
+  advisory: ColumnAdvisory;
+}
+
+export interface DataFrameProfile {
+  schemaVersion: string;
+  metadata: ProfileMetadata;
+  columns: ColumnProfile[];
+}
+
+export interface CollectPreviewOptions {
+  /** Maximum rows to collect (default `10`). */
+  limit?: number;
+  /** Execution engine for the bounded preview (default `"in-memory"`). */
+  engine?: "auto" | "streaming" | "in-memory";
+}

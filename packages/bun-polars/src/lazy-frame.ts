@@ -12,9 +12,11 @@ import { help as helpLookup } from "./help.js";
 import type { DataFrame } from "./data-frame.js";
 import type {
   CollectOptions,
+  CollectPreviewOptions,
   ConcatOptions,
   CsvOptions,
   DType,
+  FormatTableOptions,
   HelpOptions,
   HelpResult,
   SchemaField,
@@ -240,6 +242,38 @@ export class LazyFrame extends NativeHandle {
     }
     const h = lib.symbols.bp_lf_collect(this.handle, engineTag);
     return dataFrameCtor(checkHandle(h, "LazyFrame.collect"));
+  }
+
+  /**
+   * Returns a new `LazyFrame` limited to the first `n` rows (stays purely lazy — does not execute).
+   */
+  head(n = 10): LazyFrame {
+    if (!Number.isInteger(n) || n < 0) {
+      throw new RangeError(`LazyFrame.head(): n must be a non-negative integer, got ${n}`);
+    }
+    return this.sql(`SELECT * FROM self LIMIT ${n}`);
+  }
+
+  /**
+   * Explicitly executes a bounded preview plan (default `limit: 10`, `engine: "in-memory"`)
+   * and returns the materialized preview `DataFrame` (dispose with `using`).
+   */
+  collectPreview(opts?: CollectPreviewOptions): DataFrame {
+    const limit = opts?.limit ?? 10;
+    const engine = opts?.engine ?? "in-memory";
+    using limited = this.head(limit);
+    return limited.collect({ engine });
+  }
+
+  /**
+   * Executes a bounded preview plan (`limit` rows), prints the formatted table preview,
+   * immediately disposes the temporary preview `DataFrame`, and returns `this` (`LazyFrame`).
+   * Note: unlike `lf.head(n)` (purely lazy), `lf.show()` triggers a bounded execution.
+   */
+  show(limit = 10, opts?: Omit<FormatTableOptions, "maxRows">): this {
+    using preview = this.collectPreview({ limit });
+    preview.show(limit, opts);
+    return this;
   }
 
   /** Streams this `LazyFrame` directly to a Parquet file on disk. */

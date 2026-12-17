@@ -173,6 +173,54 @@ export const HELP_ITEMS: readonly HelpItem[] = [
     ]
   },
   {
+    "name": "head",
+    "owner": "LazyFrame",
+    "kind": "method",
+    "description": "Returns a new `LazyFrame` limited to the first `n` rows (stays purely lazy — does not execute).",
+    "signature": "head(n?): LazyFrame",
+    "parameters": [
+      {
+        "name": "n",
+        "optional": true
+      }
+    ],
+    "returns": "LazyFrame"
+  },
+  {
+    "name": "collectPreview",
+    "owner": "LazyFrame",
+    "kind": "method",
+    "description": "Explicitly executes a bounded preview plan (default `limit: 10`, `engine: \"in-memory\"`) and returns the materialized preview `DataFrame` (dispose with `using`).",
+    "signature": "collectPreview(opts?: CollectPreviewOptions): DataFrame",
+    "parameters": [
+      {
+        "name": "opts",
+        "type": "CollectPreviewOptions",
+        "optional": true
+      }
+    ],
+    "returns": "DataFrame"
+  },
+  {
+    "name": "show",
+    "owner": "LazyFrame",
+    "kind": "method",
+    "description": "Executes a bounded preview plan (`limit` rows), prints the formatted table preview, immediately disposes the temporary preview `DataFrame`, and returns `this` (`LazyFrame`). Note: unlike `lf.head(n)` (purely lazy), `lf.show()` triggers a bounded execution.",
+    "signature": "show(limit?, opts?: Omit<FormatTableOptions, \"maxRows\">): this",
+    "parameters": [
+      {
+        "name": "limit",
+        "optional": true
+      },
+      {
+        "name": "opts",
+        "type": "Omit<FormatTableOptions, \"maxRows\">",
+        "optional": true
+      }
+    ],
+    "returns": "this"
+  },
+  {
     "name": "sinkParquet",
     "owner": "LazyFrame",
     "kind": "method",
@@ -673,6 +721,36 @@ export const HELP_ITEMS: readonly HelpItem[] = [
     "examples": [
       "df.show(10); // prints aligned ASCII table and returns df"
     ]
+  },
+  {
+    "name": "profile",
+    "owner": "DataFrame",
+    "kind": "method",
+    "description": "Computes a deterministic native profile of this `DataFrame`, separating measured statistics (`stats`) from heuristic recommendations (`advisory`). Skips `Binary` (WKB) value scans by default; pass `{ sampleRows }` for large tables.",
+    "signature": "profile(opts?: ProfileOptions): DataFrameProfile",
+    "parameters": [
+      {
+        "name": "opts",
+        "type": "ProfileOptions",
+        "optional": true
+      }
+    ],
+    "returns": "DataFrameProfile"
+  },
+  {
+    "name": "describe",
+    "owner": "DataFrame",
+    "kind": "method",
+    "description": "Returns a human-readable summary `DataFrame` (column, dtype, role, non_null, null_pct, unique, min, max, mean) backed by `df.profile()`. Dispose the returned frame with `using`.",
+    "signature": "describe(opts?: ProfileOptions): DataFrame",
+    "parameters": [
+      {
+        "name": "opts",
+        "type": "ProfileOptions",
+        "optional": true
+      }
+    ],
+    "returns": "DataFrame"
   },
   {
     "name": "help",

@@ -30,6 +30,7 @@ import type {
   ColumnScalar,
   ConcatOptions,
   CsvOptions,
+  DataFrameProfile,
   DType,
   FormatTableOptions,
   GeometryLengthOptions,
@@ -38,6 +39,7 @@ import type {
   HelpResult,
   NullableTypedArrayInput,
   NumericTypedArray,
+  ProfileOptions,
   ReadParquetOptions,
   SchemaField,
   SqlOptions,
@@ -809,6 +811,68 @@ export class DataFrame extends NativeHandle {
   /** Custom Bun/Node REPL (`Bun.inspect` / `console.log(df)`) inspector delegating to the shared table formatter. */
   [Symbol.for("nodejs.util.inspect.custom")](): string {
     return formatDataFrameTable(this);
+  }
+
+  /**
+   * Computes a deterministic native profile of this `DataFrame`, separating measured
+   * statistics (`stats`) from heuristic recommendations (`advisory`).
+   * Skips `Binary` (WKB) value scans by default; pass `{ sampleRows }` for large tables.
+   */
+  profile(opts?: ProfileOptions): DataFrameProfile {
+    const lib = getNativeLib();
+    const optsBytes = encodeJson(opts);
+    const json = readOwnedString((outPtr, outLen) =>
+      lib.symbols.bp_df_profile_json(
+        this.handle,
+        bufPtr(optsBytes),
+        optsBytes.byteLength,
+        outPtr,
+        outLen,
+      ),
+    );
+    return JSON.parse(json) as DataFrameProfile;
+  }
+
+  /**
+   * Returns a human-readable summary `DataFrame` (column, dtype, role, non_null, null_pct,
+   * unique, min, max, mean) backed by `df.profile()`. Dispose the returned frame with `using`.
+   */
+  describe(opts?: ProfileOptions): DataFrame {
+    const p = this.profile(opts);
+    const fmtBound = (v: unknown): string | null =>
+      v === undefined || v === null ? null : typeof v === "string" ? v : String(v);
+    const meanVals = new Float64Array(p.columns.length);
+    const meanValid = new Uint8Array(p.columns.length);
+    const uniqueVals = new Float64Array(p.columns.length);
+    const uniqueValid = new Uint8Array(p.columns.length);
+    const nullPctVals = new Float64Array(p.columns.length);
+    const nonNullVals = new Float64Array(p.columns.length);
+
+    for (let i = 0; i < p.columns.length; i++) {
+      const s = p.columns[i].stats;
+      nonNullVals[i] = s.nonNullCount;
+      nullPctVals[i] = Math.round(s.nullPct * 10000) / 100;
+      if (s.uniqueCount !== undefined) {
+        uniqueVals[i] = s.uniqueCount;
+        uniqueValid[i] = 1;
+      }
+      if (s.mean !== undefined) {
+        meanVals[i] = s.mean;
+        meanValid[i] = 1;
+      }
+    }
+
+    return DataFrame.fromColumns({
+      column: p.columns.map((c) => c.name),
+      dtype: p.columns.map((c) => c.dtype),
+      role: p.columns.map((c) => c.advisory.suggestedRole),
+      non_null: nonNullVals,
+      null_pct: nullPctVals,
+      unique: { data: uniqueVals, validity: uniqueValid },
+      min: p.columns.map((c) => fmtBound(c.stats.min)),
+      max: p.columns.map((c) => fmtBound(c.stats.max)),
+      mean: { data: meanVals, validity: meanValid },
+    });
   }
 
   /**
