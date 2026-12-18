@@ -69,16 +69,16 @@ console.log(`Running benchmarks against @cosmkiwi/bun-polars (Rust Polars ${pola
 
 const allResults: BenchResult[] = [];
 
-console.log("1/6 Running SQL & Parquet suite (bun-polars vs nodejs-polars)...");
+console.log("1/7 Running SQL & Parquet suite (bun-polars vs nodejs-polars)...");
 allResults.push(...runSqlParquetSuite());
 
-console.log("2/6 Running FFI boundary extraction suite (bun-polars vs nodejs-polars)...");
+console.log("2/7 Running FFI boundary extraction suite (bun-polars vs nodejs-polars)...");
 allResults.push(...runBoundaryFfiSuite());
 
-console.log("3/6 Running Spatial & Network suite (bun-polars vs JS baseline)...");
+console.log("3/7 Running Spatial & Network suite (bun-polars vs JS baseline)...");
 allResults.push(...runSpatialGraphSuite());
 
-console.log("4/6 Running Python Polars + DuckDB baseline via uv...");
+console.log("4/7 Running Python Polars + DuckDB baseline via uv...");
 const pyProc = Bun.spawnSync(
   ["uv", "run", "--project", BENCH_DIR, "python", join(BENCH_DIR, "suites/baseline.py")],
   { stdout: "pipe", stderr: "inherit" },

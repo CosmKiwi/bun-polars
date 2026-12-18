@@ -1,6 +1,6 @@
 # Edge & Browser WASM (`@cosmkiwi/edge-spatial-wasm`)
 
-`@cosmkiwi/edge-spatial-wasm` compiles the exact same `cosmkiwi-spatial-core` Rust crate to single-threaded `wasm32-unknown-unknown` (~640 KB raw `.wasm`, **zero `SharedArrayBuffer` / COOP-COEP requirements**).
+`@cosmkiwi/edge-spatial-wasm` compiles the exact same `cosmkiwi-spatial-core` Rust crate to single-threaded `wasm32-unknown-unknown` (~740 KB raw `.wasm`, **zero `SharedArrayBuffer` / COOP-COEP requirements**).
 
 Use `@cosmkiwi/bun-polars` offline in Bun to run Polars SQL and build compact binary artifacts (`.graph.bin` CSR graphs, packed WKB polygon buffers), then load those artifacts in **browsers or Cloudflare Workers** with `@cosmkiwi/edge-spatial-wasm` for sub-millisecond interactive queries.
 
