@@ -276,6 +276,61 @@ export interface ShortestPathResult {
   totalCost: number;
 }
 
+export interface PointIndexCoordsOptions {
+  /** Column containing point identifiers (cast to `String`). */
+  idCol: string;
+  /** Column containing X / longitude coordinates (`Float64`). */
+  xCol: string;
+  /** Column containing Y / latitude coordinates (`Float64`). */
+  yCol: string;
+}
+
+export interface PointIndexWkbOptions {
+  /** Column containing point identifiers (cast to `String`). */
+  idCol: string;
+  /** Binary WKB column containing `Point` or `MultiPoint` geometries. */
+  geomCol: string;
+}
+
+export type PointIndexParquetOptions = PointIndexCoordsOptions | PointIndexWkbOptions;
+
+export interface PointNearestOptions {
+  /** Optional maximum search distance in meters (or projected units). */
+  maxDistanceMeters?: number;
+  /** Distance metric: `"geographic"` (Haversine meters, default) or `"projected"` (Euclidean). */
+  crsMode?: CrsMode;
+}
+
+export interface PointMatchNearestOptions extends PointNearestOptions {
+  /** Output column name for the matched target point ID (default `"nearest_id"`). */
+  targetCol?: string;
+  /** Output column name for the exact distance (default `"distance_m"`). */
+  distanceCol?: string;
+}
+
+export interface PointWithinToleranceOptions {
+  /** Distance metric: `"geographic"` (Haversine meters, default) or `"projected"` (Euclidean). */
+  crsMode?: CrsMode;
+}
+
+/** Batch nearest-neighbor result over `N` query points. */
+export interface PointNearestResult {
+  /** Matched target point ID per query (`null` when no match within `maxDistanceMeters` or invalid query). */
+  ids: (string | null)[];
+  /** Exact distance in meters (or projected units) per query (`NaN` sentinel on no-match). */
+  distances: Float64Array;
+}
+
+/** Many-to-many radius lookup result (sorted deterministically by `(queryIdx, distance, targetId)`). */
+export interface PointWithinToleranceResult {
+  /** 0-based query row index for each matched pair. */
+  queryIndices: Uint32Array;
+  /** Matched target point ID for each pair. */
+  targetIds: string[];
+  /** Exact distance in meters (or projected units) for each pair. */
+  distances: Float64Array;
+}
+
 /** Uniform scalar value returned by `Column.get(index)`. */
 export type ColumnScalar =
   | number

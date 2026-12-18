@@ -23,6 +23,7 @@
 use std::sync::{Arc, OnceLock};
 
 use cosmkiwi_spatial_core::network::NetworkGraph;
+use cosmkiwi_spatial_core::point_index::PointIndex;
 use cosmkiwi_spatial_core::spatial_index::SpatialIndex;
 use parking_lot::{Mutex, RwLock};
 use polars::prelude::{DataFrame, IntoLazy, LazyFrame};
@@ -35,6 +36,7 @@ pub enum HandleEntry {
     DataFrame(DataFrame),
     LazyFrame(Box<LazyFrame>),
     SpatialIndex(SpatialIndex),
+    PointIndex(PointIndex),
     NetworkGraph(NetworkGraph),
     BatchStream(BatchStream),
 }
@@ -44,6 +46,7 @@ enum NativeResource {
     DataFrame(RwLock<DataFrame>),
     LazyFrame(Box<LazyFrame>),
     SpatialIndex(SpatialIndex),
+    PointIndex(PointIndex),
     NetworkGraph(NetworkGraph),
     BatchStream(Mutex<BatchStream>),
 }
@@ -54,6 +57,7 @@ impl From<HandleEntry> for NativeResource {
             HandleEntry::DataFrame(df) => Self::DataFrame(RwLock::new(df)),
             HandleEntry::LazyFrame(lf) => Self::LazyFrame(lf),
             HandleEntry::SpatialIndex(idx) => Self::SpatialIndex(idx),
+            HandleEntry::PointIndex(idx) => Self::PointIndex(idx),
             HandleEntry::NetworkGraph(net) => Self::NetworkGraph(net),
             HandleEntry::BatchStream(stream) => Self::BatchStream(Mutex::new(stream)),
         }
@@ -140,6 +144,18 @@ pub fn with_spatial_index<R>(
     match resource.as_ref() {
         NativeResource::SpatialIndex(idx) => f(idx),
         _ => Err(format!("handle {handle} is not a SpatialIndex")),
+    }
+}
+
+/// Borrows a `PointIndex` by handle outside the global registry lock.
+pub fn with_point_index<R>(
+    handle: u64,
+    f: impl FnOnce(&PointIndex) -> Result<R, String>,
+) -> Result<R, String> {
+    let resource = get_resource(handle)?;
+    match resource.as_ref() {
+        NativeResource::PointIndex(idx) => f(idx),
+        _ => Err(format!("handle {handle} is not a PointIndex")),
     }
 }
 

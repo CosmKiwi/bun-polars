@@ -10,6 +10,7 @@ use cosmkiwi_spatial_core::geom_prep::{
 };
 use cosmkiwi_spatial_core::length::{CrsMode, batch_geometry_length_wkb};
 use cosmkiwi_spatial_core::network::{NetworkGraph, TraceDirection, TraceOpts};
+use cosmkiwi_spatial_core::point_index::PointIndex as CorePointIndex;
 use cosmkiwi_spatial_core::spatial_index::SpatialIndex as CoreSpatialIndex;
 use cosmkiwi_spatial_core::triangulate::triangulate_polygons_wkb;
 use serde::Serialize;
@@ -99,6 +100,137 @@ impl WasmSpatialIndex {
     pub fn query_points_json(&self, xs: &[f64], ys: &[f64]) -> Result<String, JsValue> {
         let matched = self.inner.query_points(xs, ys, None).map_err(to_js_err)?;
         serde_json::to_string(&matched).map_err(|e| to_js_err(e.to_string()))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// PointIndex (Nearest-neighbor & within-tolerance point proximity)
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WasmPointNearestJson {
+    ids: Vec<Option<String>>,
+    distances: Vec<Option<f64>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WasmPointWithinToleranceJson {
+    query_indices: Vec<u32>,
+    target_ids: Vec<String>,
+    distances: Vec<f64>,
+}
+
+#[wasm_bindgen(js_name = PointIndex)]
+pub struct WasmPointIndex {
+    inner: CorePointIndex,
+}
+
+#[wasm_bindgen(js_class = PointIndex)]
+impl WasmPointIndex {
+    /// Builds a `PointIndex` from parallel IDs and `Float64Array` `(xs, ys)` coordinates.
+    #[wasm_bindgen(js_name = fromCoords)]
+    pub fn from_coords(
+        ids: Vec<String>,
+        xs: &[f64],
+        ys: &[f64],
+    ) -> Result<WasmPointIndex, JsValue> {
+        let inner = CorePointIndex::from_coords(ids, xs, ys, None).map_err(to_js_err)?;
+        Ok(WasmPointIndex { inner })
+    }
+
+    /// Builds a `PointIndex` from IDs and packed WKB `Point`/`MultiPoint` buffers (`offsets.len() == ids.len() + 1`).
+    #[wasm_bindgen(js_name = fromWkb)]
+    pub fn from_wkb(
+        ids: Vec<String>,
+        wkb_data: &[u8],
+        offsets: &[u32],
+    ) -> Result<WasmPointIndex, JsValue> {
+        if offsets.len() != ids.len() + 1 {
+            return Err(to_js_err(format!(
+                "offsets length ({}) must equal ids.len() + 1 ({})",
+                offsets.len(),
+                ids.len() + 1
+            )));
+        }
+        let mut slices: Vec<Option<&[u8]>> = Vec::with_capacity(ids.len());
+        for i in 0..ids.len() {
+            let start = offsets[i] as usize;
+            let end = offsets[i + 1] as usize;
+            if end < start || end > wkb_data.len() {
+                return Err(to_js_err(format!(
+                    "invalid WKB slice offsets [{start}..{end}] at feature {i}"
+                )));
+            }
+            if start == end {
+                slices.push(None);
+            } else {
+                slices.push(Some(&wkb_data[start..end]));
+            }
+        }
+        let inner = CorePointIndex::from_wkb(ids, &slices).map_err(to_js_err)?;
+        Ok(WasmPointIndex { inner })
+    }
+
+    /// Number of indexed points.
+    pub fn len(&self) -> usize {
+        self.inner.len()
+    }
+
+    #[wasm_bindgen(js_name = isEmpty)]
+    pub fn is_empty(&self) -> bool {
+        self.inner.is_empty()
+    }
+
+    /// Batch nearest-point lookup over `(xs, ys)`. Returns JSON `{ ids, distances }`.
+    #[wasm_bindgen(js_name = nearestJson)]
+    pub fn nearest_json(
+        &self,
+        xs: &[f64],
+        ys: &[f64],
+        max_distance_meters: Option<f64>,
+        crs_mode: Option<String>,
+    ) -> Result<String, JsValue> {
+        let crs = match crs_mode.as_deref() {
+            Some(c) => CrsMode::parse(c).map_err(to_js_err)?,
+            None => CrsMode::Geographic,
+        };
+        let res = self
+            .inner
+            .nearest_batch(xs, ys, None, max_distance_meters, crs)
+            .map_err(to_js_err)?;
+        serde_json::to_string(&WasmPointNearestJson {
+            ids: res.ids,
+            distances: res.distances,
+        })
+        .map_err(|e| to_js_err(e.to_string()))
+    }
+
+    /// Batch radius lookup returning all indexed points within `radiusMeters`.
+    /// Returns JSON `{ queryIndices, targetIds, distances }`.
+    #[wasm_bindgen(js_name = withinToleranceJson)]
+    pub fn within_tolerance_json(
+        &self,
+        xs: &[f64],
+        ys: &[f64],
+        radius_meters: f64,
+        crs_mode: Option<String>,
+    ) -> Result<String, JsValue> {
+        let crs = match crs_mode.as_deref() {
+            Some(c) => CrsMode::parse(c).map_err(to_js_err)?,
+            None => CrsMode::Geographic,
+        };
+        let res = self
+            .inner
+            .within_tolerance(xs, ys, None, radius_meters, crs)
+            .map_err(to_js_err)?;
+        serde_json::to_string(&WasmPointWithinToleranceJson {
+            query_indices: res.query_indices,
+            target_ids: res.target_ids,
+            distances: res.distances,
+        })
+        .map_err(|e| to_js_err(e.to_string()))
     }
 }
 

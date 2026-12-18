@@ -15,6 +15,7 @@ use cosmkiwi_spatial_core::network::{
     CycleHandling, NetworkGraph, ShortestPathResult, TraceDirection, TraceOpts,
 };
 use cosmkiwi_spatial_core::par;
+use cosmkiwi_spatial_core::point_index::PointIndex;
 use cosmkiwi_spatial_core::spatial_index::{MatchStrategy, SpatialIndex};
 use cosmkiwi_spatial_core::triangulate::{TriangulationResult, triangulate_polygons_wkb};
 use polars::prelude::*;
@@ -665,4 +666,200 @@ impl From<Option<ShortestPathResult>> for ShortestPathJson {
             },
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// PointIndex (Proximity: nearest & withinTolerance)
+// ---------------------------------------------------------------------------
+
+fn combine_validity(a: Option<Vec<u8>>, b: Option<Vec<u8>>) -> Option<Vec<u8>> {
+    match (a, b) {
+        (None, None) => None,
+        (Some(m), None) | (None, Some(m)) => Some(m),
+        (Some(va), Some(vb)) => Some(
+            va.iter()
+                .zip(vb.iter())
+                .map(|(&x, &y)| u8::from(x != 0 && y != 0))
+                .collect(),
+        ),
+    }
+}
+
+fn extract_id_strings(df: &DataFrame, id_col: &str) -> Result<Vec<String>, String> {
+    let id_series = df
+        .column(id_col)
+        .map_err(|e| e.to_string())?
+        .as_materialized_series()
+        .cast(&DataType::String)
+        .map_err(|e| format!("failed to cast id column '{id_col}' to String: {e}"))?
+        .rechunk();
+    Ok(id_series
+        .str()
+        .map_err(|e| e.to_string())?
+        .iter()
+        .map(|opt| opt.unwrap_or("").to_string())
+        .collect())
+}
+
+pub fn point_index_from_coords_df(
+    df: &DataFrame,
+    id_col: &str,
+    x_col: &str,
+    y_col: &str,
+) -> Result<PointIndex, String> {
+    let ids = extract_id_strings(df, id_col)?;
+    let (xs, x_val) = extract_f64_vec(df, x_col)?;
+    let (ys, y_val) = extract_f64_vec(df, y_col)?;
+    let validity = combine_validity(x_val, y_val);
+    PointIndex::from_coords(ids, &xs, &ys, validity.as_deref())
+}
+
+pub fn point_index_from_wkb_df(
+    df: &DataFrame,
+    id_col: &str,
+    geom_col: &str,
+) -> Result<PointIndex, String> {
+    let ids = extract_id_strings(df, id_col)?;
+    let geom_series = df
+        .column(geom_col)
+        .map_err(|e| e.to_string())?
+        .as_materialized_series()
+        .rechunk();
+    let wkbs = extract_wkb_slices(&geom_series)?;
+    PointIndex::from_wkb(ids, &wkbs)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PointNearestRequest {
+    #[serde(default)]
+    pub x_col: Option<String>,
+    #[serde(default)]
+    pub y_col: Option<String>,
+    #[serde(default)]
+    pub target_col: Option<String>,
+    #[serde(default)]
+    pub distance_col: Option<String>,
+    #[serde(default)]
+    pub max_distance_meters: Option<f64>,
+    #[serde(default)]
+    pub crs_mode: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PointWithinToleranceRequest {
+    #[serde(default)]
+    pub x_col: Option<String>,
+    #[serde(default)]
+    pub y_col: Option<String>,
+    pub radius_meters: f64,
+    #[serde(default)]
+    pub crs_mode: Option<String>,
+}
+
+pub fn point_index_nearest_coords_df(
+    index: &PointIndex,
+    xs: &[f64],
+    ys: &[f64],
+    req: &PointNearestRequest,
+) -> Result<DataFrame, String> {
+    let crs = match &req.crs_mode {
+        Some(c) => CrsMode::parse(c)?,
+        None => CrsMode::Geographic,
+    };
+    let res = index.nearest_batch(xs, ys, None, req.max_distance_meters, crs)?;
+    let dist_vals: Vec<f64> = res
+        .distances
+        .into_iter()
+        .map(|d| d.unwrap_or(f64::NAN))
+        .collect();
+    let cols: Vec<Column> = vec![
+        Series::new("target_id".into(), res.ids).into(),
+        Series::new("distance_m".into(), dist_vals).into(),
+    ];
+    DataFrame::new_infer_height(cols).map_err(|e| e.to_string())
+}
+
+pub fn point_index_within_tolerance_coords_df(
+    index: &PointIndex,
+    xs: &[f64],
+    ys: &[f64],
+    req: &PointWithinToleranceRequest,
+) -> Result<DataFrame, String> {
+    let crs = match &req.crs_mode {
+        Some(c) => CrsMode::parse(c)?,
+        None => CrsMode::Geographic,
+    };
+    let res = index.within_tolerance(xs, ys, None, req.radius_meters, crs)?;
+    let cols: Vec<Column> = vec![
+        Series::new("query_idx".into(), res.query_indices).into(),
+        Series::new("target_id".into(), res.target_ids).into(),
+        Series::new("distance_m".into(), res.distances).into(),
+    ];
+    DataFrame::new_infer_height(cols).map_err(|e| e.to_string())
+}
+
+pub fn point_index_match_nearest_df(
+    index: &PointIndex,
+    df: &DataFrame,
+    req: &PointNearestRequest,
+) -> Result<DataFrame, String> {
+    let x_col = req
+        .x_col
+        .as_deref()
+        .ok_or_else(|| "xCol is required for PointIndex.matchNearest".to_string())?;
+    let y_col = req
+        .y_col
+        .as_deref()
+        .ok_or_else(|| "yCol is required for PointIndex.matchNearest".to_string())?;
+    let target_col = req.target_col.as_deref().unwrap_or("nearest_id");
+    let distance_col = req.distance_col.as_deref().unwrap_or("distance_m");
+    let crs = match &req.crs_mode {
+        Some(c) => CrsMode::parse(c)?,
+        None => CrsMode::Geographic,
+    };
+
+    let (xs, x_val) = extract_f64_vec(df, x_col)?;
+    let (ys, y_val) = extract_f64_vec(df, y_col)?;
+    let validity = combine_validity(x_val, y_val);
+
+    let res = index.nearest_batch(&xs, &ys, validity.as_deref(), req.max_distance_meters, crs)?;
+    let mut out = df.clone();
+    out.with_column(Series::new(target_col.into(), res.ids).into())
+        .map_err(|e| e.to_string())?;
+    out.with_column(Series::new(distance_col.into(), res.distances).into())
+        .map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+pub fn point_index_within_tolerance_df(
+    index: &PointIndex,
+    df: &DataFrame,
+    req: &PointWithinToleranceRequest,
+) -> Result<DataFrame, String> {
+    let x_col = req
+        .x_col
+        .as_deref()
+        .ok_or_else(|| "xCol is required for PointIndex.withinToleranceDf".to_string())?;
+    let y_col = req
+        .y_col
+        .as_deref()
+        .ok_or_else(|| "yCol is required for PointIndex.withinToleranceDf".to_string())?;
+    let crs = match &req.crs_mode {
+        Some(c) => CrsMode::parse(c)?,
+        None => CrsMode::Geographic,
+    };
+
+    let (xs, x_val) = extract_f64_vec(df, x_col)?;
+    let (ys, y_val) = extract_f64_vec(df, y_col)?;
+    let validity = combine_validity(x_val, y_val);
+
+    let res = index.within_tolerance(&xs, &ys, validity.as_deref(), req.radius_meters, crs)?;
+    let cols: Vec<Column> = vec![
+        Series::new("query_idx".into(), res.query_indices).into(),
+        Series::new("target_id".into(), res.target_ids).into(),
+        Series::new("distance_m".into(), res.distances).into(),
+    ];
+    DataFrame::new_infer_height(cols).map_err(|e| e.to_string())
 }
