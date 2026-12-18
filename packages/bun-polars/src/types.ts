@@ -331,6 +331,47 @@ export interface PointWithinToleranceResult {
   distances: Float64Array;
 }
 
+export interface LineIndexOptions {
+  /** Column containing line identifiers (cast to `String`). */
+  idCol: string;
+  /** Binary WKB column containing `LineString` / `MultiLineString` geometries. */
+  geomCol: string;
+}
+
+/** Batch nearest-line snapping result over `N` query points (`0xFFFF_FFFF` / `NaN` / `null` on no-match). */
+export interface LineNearestResult {
+  /** Matched line ID per query (`null` on no-match). */
+  lineIds: (string | null)[];
+  /** Original 0-based source row index (`edge_idx`) of the matched line (`0xFFFFFFFF` on no-match). */
+  edgeIndices: Uint32Array;
+  /** Exact snap distance in meters (or projected units; `NaN` on no-match). */
+  distances: Float64Array;
+  /** X / longitude coordinate of the snapped point on the line (`NaN` on no-match). */
+  snapXs: Float64Array;
+  /** Y / latitude coordinate of the snapped point on the line (`NaN` on no-match). */
+  snapYs: Float64Array;
+  /** Normalized linear-referencing fraction (`0.0..=1.0`) along the total (multipart) line length (`NaN` on no-match). */
+  fractions: Float64Array;
+}
+
+/** Many-to-many radius line snapping result (deduplicated to the closest segment per `(queryIdx, line)`). */
+export interface LineWithinToleranceResult {
+  /** 0-based query row index for each matched pair. */
+  queryIndices: Uint32Array;
+  /** Matched line ID. */
+  lineIds: string[];
+  /** Original 0-based source row index (`edge_idx`) of the matched line. */
+  edgeIndices: Uint32Array;
+  /** Exact snap distance in meters (or projected units). */
+  distances: Float64Array;
+  /** X / longitude coordinate of the snapped point on the line. */
+  snapXs: Float64Array;
+  /** Y / latitude coordinate of the snapped point on the line. */
+  snapYs: Float64Array;
+  /** Normalized linear-referencing fraction (`0.0..=1.0`) along the total (multipart) line length. */
+  fractions: Float64Array;
+}
+
 /** Uniform scalar value returned by `Column.get(index)`. */
 export type ColumnScalar =
   | number

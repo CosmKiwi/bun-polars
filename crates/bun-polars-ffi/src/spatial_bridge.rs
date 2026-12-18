@@ -11,6 +11,7 @@ use cosmkiwi_spatial_core::geom_prep::{
     CentroidMode, SimplifyAlgorithm, geometry_bounds_wkb, polygon_centroids_wkb, simplify_wkb,
 };
 use cosmkiwi_spatial_core::length::{CrsMode, batch_geometry_length_wkb, coords_length};
+use cosmkiwi_spatial_core::line_index::LineIndex;
 use cosmkiwi_spatial_core::network::{
     CycleHandling, NetworkGraph, ShortestPathResult, TraceDirection, TraceOpts,
 };
@@ -916,6 +917,171 @@ pub fn point_index_within_tolerance_df(
         Series::new("query_idx".into(), res.query_indices).into(),
         Series::new("target_id".into(), res.target_ids).into(),
         Series::new("distance_m".into(), res.distances).into(),
+    ];
+    DataFrame::new_infer_height(cols).map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// LineIndex (Linear proximity & snapping)
+// ---------------------------------------------------------------------------
+
+pub fn line_index_from_wkb_df(
+    df: &DataFrame,
+    id_col: &str,
+    geom_col: &str,
+) -> Result<LineIndex, String> {
+    let ids = extract_id_strings(df, id_col)?;
+    let geom_series = df
+        .column(geom_col)
+        .map_err(|e| e.to_string())?
+        .as_materialized_series()
+        .rechunk();
+    let wkbs = extract_wkb_slices(&geom_series)?;
+    LineIndex::from_wkb(ids, &wkbs)
+}
+
+pub fn line_index_nearest_coords_df(
+    index: &LineIndex,
+    xs: &[f64],
+    ys: &[f64],
+    req: &PointNearestRequest,
+) -> Result<DataFrame, String> {
+    let crs = match &req.crs_mode {
+        Some(c) => CrsMode::parse(c)?,
+        None => CrsMode::Geographic,
+    };
+    let res = index.nearest_batch(xs, ys, None, req.max_distance_meters, crs)?;
+    let edge_vals: Vec<u32> = res
+        .edge_indices
+        .into_iter()
+        .map(|e| e.unwrap_or(u32::MAX))
+        .collect();
+    let dist_vals: Vec<f64> = res
+        .distances
+        .into_iter()
+        .map(|d| d.unwrap_or(f64::NAN))
+        .collect();
+    let sx_vals: Vec<f64> = res
+        .snap_xs
+        .into_iter()
+        .map(|v| v.unwrap_or(f64::NAN))
+        .collect();
+    let sy_vals: Vec<f64> = res
+        .snap_ys
+        .into_iter()
+        .map(|v| v.unwrap_or(f64::NAN))
+        .collect();
+    let frac_vals: Vec<f64> = res
+        .fractions
+        .into_iter()
+        .map(|v| v.unwrap_or(f64::NAN))
+        .collect();
+    let cols: Vec<Column> = vec![
+        Series::new("line_id".into(), res.ids).into(),
+        Series::new("edge_idx".into(), edge_vals).into(),
+        Series::new("distance_m".into(), dist_vals).into(),
+        Series::new("snap_x".into(), sx_vals).into(),
+        Series::new("snap_y".into(), sy_vals).into(),
+        Series::new("fraction".into(), frac_vals).into(),
+    ];
+    DataFrame::new_infer_height(cols).map_err(|e| e.to_string())
+}
+
+pub fn line_index_within_tolerance_coords_df(
+    index: &LineIndex,
+    xs: &[f64],
+    ys: &[f64],
+    req: &PointWithinToleranceRequest,
+) -> Result<DataFrame, String> {
+    let crs = match &req.crs_mode {
+        Some(c) => CrsMode::parse(c)?,
+        None => CrsMode::Geographic,
+    };
+    let res = index.within_tolerance(xs, ys, None, req.radius_meters, crs)?;
+    let cols: Vec<Column> = vec![
+        Series::new("query_idx".into(), res.query_indices).into(),
+        Series::new("line_id".into(), res.line_ids).into(),
+        Series::new("edge_idx".into(), res.edge_indices).into(),
+        Series::new("distance_m".into(), res.distances).into(),
+        Series::new("snap_x".into(), res.snap_xs).into(),
+        Series::new("snap_y".into(), res.snap_ys).into(),
+        Series::new("fraction".into(), res.fractions).into(),
+    ];
+    DataFrame::new_infer_height(cols).map_err(|e| e.to_string())
+}
+
+pub fn line_index_match_nearest_df(
+    index: &LineIndex,
+    df: &DataFrame,
+    req: &PointNearestRequest,
+) -> Result<DataFrame, String> {
+    let x_col = req
+        .x_col
+        .as_deref()
+        .ok_or_else(|| "xCol is required for LineIndex.matchNearest".to_string())?;
+    let y_col = req
+        .y_col
+        .as_deref()
+        .ok_or_else(|| "yCol is required for LineIndex.matchNearest".to_string())?;
+    let target_col = req.target_col.as_deref().unwrap_or("line_id");
+    let distance_col = req.distance_col.as_deref().unwrap_or("distance_m");
+    let crs = match &req.crs_mode {
+        Some(c) => CrsMode::parse(c)?,
+        None => CrsMode::Geographic,
+    };
+
+    let (xs, x_val) = extract_f64_vec(df, x_col)?;
+    let (ys, y_val) = extract_f64_vec(df, y_col)?;
+    let validity = combine_validity(x_val, y_val);
+
+    let res = index.nearest_batch(&xs, &ys, validity.as_deref(), req.max_distance_meters, crs)?;
+    let mut out = df.clone();
+    out.with_column(Series::new(target_col.into(), res.ids).into())
+        .map_err(|e| e.to_string())?;
+    out.with_column(Series::new("edge_idx".into(), res.edge_indices).into())
+        .map_err(|e| e.to_string())?;
+    out.with_column(Series::new(distance_col.into(), res.distances).into())
+        .map_err(|e| e.to_string())?;
+    out.with_column(Series::new("snap_x".into(), res.snap_xs).into())
+        .map_err(|e| e.to_string())?;
+    out.with_column(Series::new("snap_y".into(), res.snap_ys).into())
+        .map_err(|e| e.to_string())?;
+    out.with_column(Series::new("fraction".into(), res.fractions).into())
+        .map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+pub fn line_index_within_tolerance_df(
+    index: &LineIndex,
+    df: &DataFrame,
+    req: &PointWithinToleranceRequest,
+) -> Result<DataFrame, String> {
+    let x_col = req
+        .x_col
+        .as_deref()
+        .ok_or_else(|| "xCol is required for LineIndex.withinToleranceDf".to_string())?;
+    let y_col = req
+        .y_col
+        .as_deref()
+        .ok_or_else(|| "yCol is required for LineIndex.withinToleranceDf".to_string())?;
+    let crs = match &req.crs_mode {
+        Some(c) => CrsMode::parse(c)?,
+        None => CrsMode::Geographic,
+    };
+
+    let (xs, x_val) = extract_f64_vec(df, x_col)?;
+    let (ys, y_val) = extract_f64_vec(df, y_col)?;
+    let validity = combine_validity(x_val, y_val);
+
+    let res = index.within_tolerance(&xs, &ys, validity.as_deref(), req.radius_meters, crs)?;
+    let cols: Vec<Column> = vec![
+        Series::new("query_idx".into(), res.query_indices).into(),
+        Series::new("line_id".into(), res.line_ids).into(),
+        Series::new("edge_idx".into(), res.edge_indices).into(),
+        Series::new("distance_m".into(), res.distances).into(),
+        Series::new("snap_x".into(), res.snap_xs).into(),
+        Series::new("snap_y".into(), res.snap_ys).into(),
+        Series::new("fraction".into(), res.fractions).into(),
     ];
     DataFrame::new_infer_height(cols).map_err(|e| e.to_string())
 }

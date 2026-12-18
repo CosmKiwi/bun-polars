@@ -347,6 +347,30 @@ const FFI_SYMBOLS = {
     args: [FFIType.u64, FFIType.u64, FFIType.ptr, FFIType.u64],
     returns: FFIType.u64,
   },
+  bp_line_index_from_wkb_df: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_line_index_len: {
+    args: [FFIType.u64, FFIType.ptr],
+    returns: FFIType.i32,
+  },
+  bp_line_index_nearest_coords: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_line_index_within_tolerance_coords: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_line_index_match_nearest_df: {
+    args: [FFIType.u64, FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_line_index_within_tolerance_df: {
+    args: [FFIType.u64, FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
   bp_df_geometry_length: {
     args: [
       FFIType.u64,

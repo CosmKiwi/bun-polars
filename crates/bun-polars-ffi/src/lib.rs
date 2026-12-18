@@ -1197,6 +1197,165 @@ pub unsafe extern "C" fn bp_point_index_within_tolerance_df(
     })
 }
 
+/// Builds a `LineIndex` from `(idCol, geomCol)` WKB `LineString`/`MultiLineString` columns.
+///
+/// # Safety
+/// Input pointers must be valid for their respective UTF-8 byte lengths.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_line_index_from_wkb_df(
+    df_handle: u64,
+    id_col_ptr: *const u8,
+    id_col_len: usize,
+    geom_col_ptr: *const u8,
+    geom_col_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| unsafe {
+        let id_col = abi::read_str(id_col_ptr, id_col_len)?;
+        let geom_col = abi::read_str(geom_col_ptr, geom_col_len)?;
+        let idx = registry::with_df(df_handle, |df| {
+            spatial_bridge::line_index_from_wkb_df(df, id_col, geom_col)
+        })?;
+        Ok(registry::insert(HandleEntry::LineIndex(idx)))
+    })
+}
+
+/// Returns the number of indexed line features in a `LineIndex`.
+///
+/// # Safety
+/// `out_len` must be a valid writable pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_line_index_len(idx_handle: u64, out_len: *mut u64) -> i32 {
+    abi::ffi_try(|| unsafe {
+        if out_len.is_null() {
+            return Err("null out_len pointer".to_string());
+        }
+        let n = registry::with_line_index(idx_handle, |idx| Ok(idx.len()))?;
+        *out_len = n as u64;
+        Ok(())
+    })
+}
+
+/// Batch nearest-line snapping over flat `f64` coordinate slices.
+///
+/// # Safety
+/// `xs_ptr` and `ys_ptr` must be valid for `count` `f64` elements (when `count > 0`);
+/// `opts_ptr` must be valid for `opts_len` UTF-8 JSON bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_line_index_nearest_coords(
+    idx_handle: u64,
+    xs_ptr: *const f64,
+    ys_ptr: *const f64,
+    count: usize,
+    opts_ptr: *const u8,
+    opts_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| unsafe {
+        let req: spatial_bridge::PointNearestRequest = abi::read_json(opts_ptr, opts_len)?;
+        let xs = if count == 0 {
+            &[]
+        } else {
+            if xs_ptr.is_null() {
+                return Err("null xs pointer with non-zero count".to_string());
+            }
+            std::slice::from_raw_parts(xs_ptr, count)
+        };
+        let ys = if count == 0 {
+            &[]
+        } else {
+            if ys_ptr.is_null() {
+                return Err("null ys pointer with non-zero count".to_string());
+            }
+            std::slice::from_raw_parts(ys_ptr, count)
+        };
+        let out_df = registry::with_line_index(idx_handle, |idx| {
+            spatial_bridge::line_index_nearest_coords_df(idx, xs, ys, &req)
+        })?;
+        Ok(registry::insert(HandleEntry::DataFrame(out_df)))
+    })
+}
+
+/// Batch radius line snapping over flat `f64` coordinate slices.
+///
+/// # Safety
+/// `xs_ptr` and `ys_ptr` must be valid for `count` `f64` elements (when `count > 0`);
+/// `opts_ptr` must be valid for `opts_len` UTF-8 JSON bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_line_index_within_tolerance_coords(
+    idx_handle: u64,
+    xs_ptr: *const f64,
+    ys_ptr: *const f64,
+    count: usize,
+    opts_ptr: *const u8,
+    opts_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| unsafe {
+        let req: spatial_bridge::PointWithinToleranceRequest = abi::read_json(opts_ptr, opts_len)?;
+        let xs = if count == 0 {
+            &[]
+        } else {
+            if xs_ptr.is_null() {
+                return Err("null xs pointer with non-zero count".to_string());
+            }
+            std::slice::from_raw_parts(xs_ptr, count)
+        };
+        let ys = if count == 0 {
+            &[]
+        } else {
+            if ys_ptr.is_null() {
+                return Err("null ys pointer with non-zero count".to_string());
+            }
+            std::slice::from_raw_parts(ys_ptr, count)
+        };
+        let out_df = registry::with_line_index(idx_handle, |idx| {
+            spatial_bridge::line_index_within_tolerance_coords_df(idx, xs, ys, &req)
+        })?;
+        Ok(registry::insert(HandleEntry::DataFrame(out_df)))
+    })
+}
+
+/// Appends nearest-line snapping columns (`line_id`, `edge_idx`, `distance_m`, `snap_x`, `snap_y`, `fraction`) onto a `DataFrame`.
+///
+/// # Safety
+/// `opts_ptr` must be valid for `opts_len` UTF-8 JSON bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_line_index_match_nearest_df(
+    idx_handle: u64,
+    df_handle: u64,
+    opts_ptr: *const u8,
+    opts_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| unsafe {
+        let req: spatial_bridge::PointNearestRequest = abi::read_json(opts_ptr, opts_len)?;
+        let df = registry::clone_df(df_handle)?;
+        let out_df = registry::with_line_index(idx_handle, |idx| {
+            spatial_bridge::line_index_match_nearest_df(idx, &df, &req)
+        })?;
+        Ok(registry::insert(HandleEntry::DataFrame(out_df)))
+    })
+}
+
+/// Evaluates `withinTolerance` over `(xCol, yCol)` columns of a `DataFrame`, returning a pair table
+/// `DataFrame` (`query_idx`, `line_id`, `edge_idx`, `distance_m`, `snap_x`, `snap_y`, `fraction`).
+///
+/// # Safety
+/// `opts_ptr` must be valid for `opts_len` UTF-8 JSON bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_line_index_within_tolerance_df(
+    idx_handle: u64,
+    df_handle: u64,
+    opts_ptr: *const u8,
+    opts_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| unsafe {
+        let req: spatial_bridge::PointWithinToleranceRequest = abi::read_json(opts_ptr, opts_len)?;
+        let df = registry::clone_df(df_handle)?;
+        let out_df = registry::with_line_index(idx_handle, |idx| {
+            spatial_bridge::line_index_within_tolerance_df(idx, &df, &req)
+        })?;
+        Ok(registry::insert(HandleEntry::DataFrame(out_df)))
+    })
+}
+
 /// Computes parallel Haversine or Euclidean lengths over a WKB geometry column.
 ///
 /// # Safety

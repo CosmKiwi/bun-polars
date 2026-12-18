@@ -22,6 +22,7 @@
 
 use std::sync::{Arc, OnceLock};
 
+use cosmkiwi_spatial_core::line_index::LineIndex;
 use cosmkiwi_spatial_core::network::NetworkGraph;
 use cosmkiwi_spatial_core::point_index::PointIndex;
 use cosmkiwi_spatial_core::spatial_index::SpatialIndex;
@@ -37,6 +38,7 @@ pub enum HandleEntry {
     LazyFrame(Box<LazyFrame>),
     SpatialIndex(SpatialIndex),
     PointIndex(PointIndex),
+    LineIndex(LineIndex),
     NetworkGraph(NetworkGraph),
     BatchStream(BatchStream),
 }
@@ -47,6 +49,7 @@ enum NativeResource {
     LazyFrame(Box<LazyFrame>),
     SpatialIndex(SpatialIndex),
     PointIndex(PointIndex),
+    LineIndex(LineIndex),
     NetworkGraph(NetworkGraph),
     BatchStream(Mutex<BatchStream>),
 }
@@ -58,6 +61,7 @@ impl From<HandleEntry> for NativeResource {
             HandleEntry::LazyFrame(lf) => Self::LazyFrame(lf),
             HandleEntry::SpatialIndex(idx) => Self::SpatialIndex(idx),
             HandleEntry::PointIndex(idx) => Self::PointIndex(idx),
+            HandleEntry::LineIndex(idx) => Self::LineIndex(idx),
             HandleEntry::NetworkGraph(net) => Self::NetworkGraph(net),
             HandleEntry::BatchStream(stream) => Self::BatchStream(Mutex::new(stream)),
         }
@@ -156,6 +160,18 @@ pub fn with_point_index<R>(
     match resource.as_ref() {
         NativeResource::PointIndex(idx) => f(idx),
         _ => Err(format!("handle {handle} is not a PointIndex")),
+    }
+}
+
+/// Borrows a `LineIndex` by handle outside the global registry lock.
+pub fn with_line_index<R>(
+    handle: u64,
+    f: impl FnOnce(&LineIndex) -> Result<R, String>,
+) -> Result<R, String> {
+    let resource = get_resource(handle)?;
+    match resource.as_ref() {
+        NativeResource::LineIndex(idx) => f(idx),
+        _ => Err(format!("handle {handle} is not a LineIndex")),
     }
 }
 

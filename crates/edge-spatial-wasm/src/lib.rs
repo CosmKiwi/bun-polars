@@ -9,6 +9,7 @@ use cosmkiwi_spatial_core::geom_prep::{
     simplify_single_wkb,
 };
 use cosmkiwi_spatial_core::length::{CrsMode, batch_geometry_length_wkb};
+use cosmkiwi_spatial_core::line_index::LineIndex as CoreLineIndex;
 use cosmkiwi_spatial_core::network::{NetworkGraph, TraceDirection, TraceOpts};
 use cosmkiwi_spatial_core::point_index::PointIndex as CorePointIndex;
 use cosmkiwi_spatial_core::spatial_index::SpatialIndex as CoreSpatialIndex;
@@ -254,6 +255,140 @@ impl WasmPointIndex {
             query_indices: res.query_indices,
             target_ids: res.target_ids,
             distances: res.distances,
+        })
+        .map_err(|e| to_js_err(e.to_string()))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// LineIndex (Linear proximity & snapping with linear-referencing fraction)
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WasmLineNearestJson {
+    line_ids: Vec<Option<String>>,
+    edge_indices: Vec<Option<u32>>,
+    distances: Vec<Option<f64>>,
+    snap_xs: Vec<Option<f64>>,
+    snap_ys: Vec<Option<f64>>,
+    fractions: Vec<Option<f64>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WasmLineWithinToleranceJson {
+    query_indices: Vec<u32>,
+    line_ids: Vec<String>,
+    edge_indices: Vec<u32>,
+    distances: Vec<f64>,
+    snap_xs: Vec<f64>,
+    snap_ys: Vec<f64>,
+    fractions: Vec<f64>,
+}
+
+#[wasm_bindgen(js_name = LineIndex)]
+pub struct WasmLineIndex {
+    inner: CoreLineIndex,
+}
+
+#[wasm_bindgen(js_class = LineIndex)]
+impl WasmLineIndex {
+    /// Builds a `LineIndex` from line IDs and packed WKB `LineString`/`MultiLineString` buffers.
+    #[wasm_bindgen(js_name = fromWkb)]
+    pub fn from_wkb(
+        ids: Vec<String>,
+        wkb_data: &[u8],
+        offsets: &[u32],
+    ) -> Result<WasmLineIndex, JsValue> {
+        if offsets.len() != ids.len() + 1 {
+            return Err(to_js_err(format!(
+                "offsets length ({}) must equal ids.len() + 1 ({})",
+                offsets.len(),
+                ids.len() + 1
+            )));
+        }
+        let mut slices: Vec<Option<&[u8]>> = Vec::with_capacity(ids.len());
+        for i in 0..ids.len() {
+            let start = offsets[i] as usize;
+            let end = offsets[i + 1] as usize;
+            if end < start || end > wkb_data.len() {
+                return Err(to_js_err(format!(
+                    "invalid WKB slice offsets [{start}..{end}] at feature {i}"
+                )));
+            }
+            if start == end {
+                slices.push(None);
+            } else {
+                slices.push(Some(&wkb_data[start..end]));
+            }
+        }
+        let inner = CoreLineIndex::from_wkb(ids, &slices).map_err(to_js_err)?;
+        Ok(WasmLineIndex { inner })
+    }
+
+    pub fn len(&self) -> usize {
+        self.inner.len()
+    }
+
+    #[wasm_bindgen(js_name = isEmpty)]
+    pub fn is_empty(&self) -> bool {
+        self.inner.is_empty()
+    }
+
+    /// Batch nearest-line snapping over `(xs, ys)`. Returns JSON `{ lineIds, edgeIndices, distances, snapXs, snapYs, fractions }`.
+    #[wasm_bindgen(js_name = nearestJson)]
+    pub fn nearest_json(
+        &self,
+        xs: &[f64],
+        ys: &[f64],
+        max_distance_meters: Option<f64>,
+        crs_mode: Option<String>,
+    ) -> Result<String, JsValue> {
+        let crs = match crs_mode.as_deref() {
+            Some(c) => CrsMode::parse(c).map_err(to_js_err)?,
+            None => CrsMode::Geographic,
+        };
+        let res = self
+            .inner
+            .nearest_batch(xs, ys, None, max_distance_meters, crs)
+            .map_err(to_js_err)?;
+        serde_json::to_string(&WasmLineNearestJson {
+            line_ids: res.ids,
+            edge_indices: res.edge_indices,
+            distances: res.distances,
+            snap_xs: res.snap_xs,
+            snap_ys: res.snap_ys,
+            fractions: res.fractions,
+        })
+        .map_err(|e| to_js_err(e.to_string()))
+    }
+
+    /// Batch radius snapping over `(xs, ys)`, deduplicated to the closest segment per line.
+    #[wasm_bindgen(js_name = withinToleranceJson)]
+    pub fn within_tolerance_json(
+        &self,
+        xs: &[f64],
+        ys: &[f64],
+        radius_meters: f64,
+        crs_mode: Option<String>,
+    ) -> Result<String, JsValue> {
+        let crs = match crs_mode.as_deref() {
+            Some(c) => CrsMode::parse(c).map_err(to_js_err)?,
+            None => CrsMode::Geographic,
+        };
+        let res = self
+            .inner
+            .within_tolerance(xs, ys, None, radius_meters, crs)
+            .map_err(to_js_err)?;
+        serde_json::to_string(&WasmLineWithinToleranceJson {
+            query_indices: res.query_indices,
+            line_ids: res.line_ids,
+            edge_indices: res.edge_indices,
+            distances: res.distances,
+            snap_xs: res.snap_xs,
+            snap_ys: res.snap_ys,
+            fractions: res.fractions,
         })
         .map_err(|e| to_js_err(e.to_string()))
     }

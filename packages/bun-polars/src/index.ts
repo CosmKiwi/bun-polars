@@ -5,6 +5,7 @@ export { DataFrame, type ColumnarValue } from "./data-frame.js";
 export { NativeHandle } from "./handle.js";
 export { help } from "./help.js";
 export { LazyFrame } from "./lazy-frame.js";
+export { LineIndex } from "./line-index.js";
 export { NetworkGraph } from "./network.js";
 export { PointIndex } from "./point-index.js";
 export { SpatialIndex } from "./spatial.js";
