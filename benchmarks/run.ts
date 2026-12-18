@@ -14,6 +14,7 @@ import { runSqlParquetSuite } from "./suites/01-sql-parquet";
 import { runBoundaryFfiSuite } from "./suites/02-boundary-ffi";
 import { runSpatialGraphSuite } from "./suites/03-spatial-graph";
 import { runEdgeWasmSuite } from "./suites/04-edge-wasm";
+import { runValidateProfileSuite } from "./suites/05-validate-profile";
 import { runIsolatedMemoryProfile } from "./memory-profile";
 import {
   injectReadmeSummary,
@@ -91,10 +92,13 @@ const pyPayload = JSON.parse(new TextDecoder().decode(pyProc.stdout)) as {
 };
 allResults.push(...pyPayload.results);
 
-console.log("5/6 Running independent @cosmkiwi/edge-spatial-wasm (wasm32) suite...");
+console.log("5/7 Running independent @cosmkiwi/edge-spatial-wasm (wasm32) suite...");
 allResults.push(...(await runEdgeWasmSuite()));
 
-console.log("6/6 Running isolated per-process memory profiler...");
+console.log("6/7 Running Data Validation & Profiling suite (6M lineitem)...");
+allResults.push(...runValidateProfileSuite());
+
+console.log("7/7 Running isolated per-process memory profiler...");
 const memoryProfile = runIsolatedMemoryProfile();
 
 // Parity check across engines for identical benchmarks

@@ -78,8 +78,39 @@ try {
       new Float64Array([-41.2865, -36.8485]),
     ),
   ) as (string | null)[];
+
+  // Nearest-polygon lookup with conservative geographic Haversine pruning
+  const nearest = JSON.parse(
+    idx.nearestJson(new Float64Array([174.78]), new Float64Array([-41.29]), 2500, "geographic"),
+  ) as { ids: (string | null)[]; distances: (number | null)[] };
 } finally {
   idx.free();
+}
+```
+
+### Proximity Indexes in WASM (`PointIndex` & `LineIndex`)
+
+```ts
+import init, { PointIndex, LineIndex } from "@cosmkiwi/edge-spatial-wasm";
+
+await init();
+
+// PointIndex: nearest-neighbor & radius queries
+const ptIdx = PointIndex.fromCoords(stopIds, stopLons, stopLats);
+try {
+  const near = JSON.parse(ptIdx.nearestJson(qLons, qLats, 1000, "geographic"));
+  const within = JSON.parse(ptIdx.withinToleranceJson(qLons, qLats, 500, "geographic"));
+} finally {
+  ptIdx.free();
+}
+
+// LineIndex: per-segment R-Tree snapping with linear-referencing fraction
+const lineIdx = LineIndex.fromWkb(lineIds, lineWkbData, lineWkbOffsets);
+try {
+  const snapped = JSON.parse(lineIdx.nearestJson(qLons, qLats, 100, "geographic"));
+  // { lineIds, edgeIndices, distances, snapXs, snapYs, fractions }
+} finally {
+  lineIdx.free();
 }
 ```
 

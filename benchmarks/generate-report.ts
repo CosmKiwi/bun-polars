@@ -179,9 +179,31 @@ export function renderPivotedSummary(data: BenchmarkReportJson): string[] {
     ],
   ];
 
+  const s4 = findResult(results, "S4:", "bun-polars");
+  if (s4) {
+    rows.push([
+      "**S4: LineIndex Snap (50k × 50k lines)**",
+      fmtCell(s4, undefined, true, "`rstar`"),
+      "—",
+      "—",
+      "—",
+    ]);
+  }
+  const v1 = findResult(results, "V1:", "bun-polars");
+  if (v1) {
+    rows.push([
+      "**V1: Validate 6M lineitem (5 cols)**",
+      fmtCell(v1, undefined, true),
+      "—",
+      "—",
+      "—",
+    ]);
+  }
+
   const w1 = findResult(results, "W1:", "edge-spatial-wasm");
   const w2 = findResult(results, "W2:", "edge-spatial-wasm");
   const w3 = findResult(results, "W3:", "edge-spatial-wasm");
+  const w4 = findResult(results, "W4:", "edge-spatial-wasm");
 
   const lines: string[] = [
     `Measured on \`${data.environment.platform}\` (${data.environment.cpuModel}, ${data.environment.logicalCores} threads, Bun \`${data.environment.bunVersion}\`, \`${data.environment.nativeBuild}\` with \`mimalloc\`, ${data.protocol.warmup} warmup + ${data.protocol.runs} timed runs, commit \`${data.gitSha}\`):`,
@@ -216,6 +238,11 @@ export function renderPivotedSummary(data: BenchmarkReportJson): string[] {
     if (w3) {
       lines.push(
         `| **W3: Point-in-Polygon (50k × 100 zones)** | **${w3.medianMs.toFixed(1)}** | ${w3.p95Ms.toFixed(1)} | ${w3.coldMs.toFixed(1)} |`,
+      );
+    }
+    if (w4) {
+      lines.push(
+        `| **W4: LineIndex Snap (10k × 10k lines)** | **${w4.medianMs.toFixed(1)}** | ${w4.p95Ms.toFixed(1)} | ${w4.coldMs.toFixed(1)} |`,
       );
     }
     lines.push("");
@@ -271,6 +298,7 @@ export function renderBenchmarksMarkdown(data: BenchmarkReportJson): string {
   );
   const bDispatchRows = data.results.filter((r) => r.benchmark.startsWith("B3:"));
   const sRows = data.results.filter((r) => r.benchmark.startsWith("S"));
+  const vRows = data.results.filter((r) => r.benchmark.startsWith("V"));
   const wRows = data.results.filter((r) => r.benchmark.startsWith("W"));
 
   const lines: string[] = [
@@ -314,6 +342,15 @@ export function renderBenchmarksMarkdown(data: BenchmarkReportJson): string {
     "_Note on `S3` scope:_ `JS baseline (BFS)` runs unweighted BFS reachability only, whereas `bun-polars (Rust CSR)` performs graph construction, Dijkstra trace, reverse-topological flow accumulation, and `.graph.bin` (1.7 MB CSR) binary serialization.",
     "",
     ...renderTimingTable(sRows),
+    ...(vRows.length > 0
+      ? [
+          "## 4b. Data Validation & Profiling (`V1`–`V2`, 6M rows)",
+          "",
+          "Measures in-memory `df.validate()` (structural + numeric bounds + `allowedValues`, exercising the `topK: 0` fast path) and full single-pass `df.profile()` over 6M rows × 5 columns of TPC-H `lineitem`.",
+          "",
+          ...renderTimingTable(vRows),
+        ]
+      : []),
     "## 5. Independent `@cosmkiwi/edge-spatial-wasm` (`W1`–`W3`, `wasm32` Single-Threaded)",
     "",
     "Executed directly against the single-threaded `wasm32` package (~640 KB raw `.wasm`, zero `SharedArrayBuffer` / COOP-COEP requirement).",

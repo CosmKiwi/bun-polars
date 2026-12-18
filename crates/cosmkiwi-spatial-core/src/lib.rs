@@ -7,8 +7,11 @@
 pub mod clipping;
 pub mod geom_prep;
 pub mod length;
+pub mod line_index;
 pub mod network;
 pub mod par;
+pub mod point_index;
+pub mod proximity;
 pub mod spatial_index;
 pub mod triangulate;
 pub mod wkb_io;

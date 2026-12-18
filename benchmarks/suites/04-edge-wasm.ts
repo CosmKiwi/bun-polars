@@ -11,6 +11,17 @@ interface WasmSpatialModule {
       free(): void;
     };
   };
+  LineIndex?: {
+    fromWkb(ids: string[], wkbData: Uint8Array, offsets: Uint32Array): {
+      nearestJson(
+        xs: Float64Array,
+        ys: Float64Array,
+        maxDistanceMeters?: number,
+        crsMode?: string,
+      ): string;
+      free(): void;
+    };
+  };
   NetworkGraph: {
     fromBytes(bytes: Uint8Array): {
       traceJson(
@@ -117,6 +128,40 @@ export async function runEdgeWasmSuite(): Promise<BenchResult[]> {
     );
   } finally {
     wasmIdx.free();
+  }
+
+  // W4: WASM LineIndex Snap (10k points x 10k lines, requires edge-spatial-wasm >= 0.2.6)
+  if (typeof wasmMod.LineIndex?.fromWkb === "function") {
+    using linesDf = DataFrame.readParquet(join(DATA_DIR, "lines.parquet"), {
+      columns: ["id", "geom"],
+      nRows: 10_000,
+    });
+    const lineIds = linesDf.rows().map((r) => String(r.id));
+    const lineWkb = linesDf.getColumn("geom").toBinaryBuffers();
+    const lineOffsets =
+      lineWkb.offsets instanceof Uint32Array
+        ? lineWkb.offsets
+        : Uint32Array.from(lineWkb.offsets, Number);
+    const xs10k = xs.subarray(0, 10_000);
+    const ys10k = ys.subarray(0, 10_000);
+
+    const wasmLineIdx = wasmMod.LineIndex.fromWkb(lineIds, lineWkb.data, lineOffsets);
+    try {
+      results.push(
+        timeBench("wasm", "W4: WASM LineIndex Snap (10k x 10k)", "edge-spatial-wasm", () => {
+          const parsed = JSON.parse(
+            wasmLineIdx.nearestJson(xs10k, ys10k, 5_000, "geographic"),
+          ) as { lineIds: (string | null)[] };
+          let hits = 0;
+          for (let i = 0; i < parsed.lineIds.length; i++) {
+            if (parsed.lineIds[i] !== null) hits++;
+          }
+          return { rows: parsed.lineIds.length, checksum: hits };
+        }),
+      );
+    } finally {
+      wasmLineIdx.free();
+    }
   }
 
   return results;

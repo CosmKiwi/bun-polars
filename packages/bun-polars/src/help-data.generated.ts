@@ -1263,6 +1263,56 @@ export const HELP_ITEMS: readonly HelpItem[] = [
     "returns": "DataFrame"
   },
   {
+    "name": "nearest",
+    "owner": "SpatialIndex",
+    "kind": "method",
+    "description": "Batch nearest-polygon lookup over flat `Float64Array` coordinate slices. Points inside a polygon return distance `0`; points inside an interior hole return the distance to the nearest hole edge (or another closer polygon). No-match rows return `null` in `ids[i]` and `NaN` in `distances[i]`.",
+    "signature": "nearest(xs: Float64Array, ys: Float64Array, opts?: PointNearestOptions): PointNearestResult",
+    "parameters": [
+      {
+        "name": "xs",
+        "type": "Float64Array"
+      },
+      {
+        "name": "ys",
+        "type": "Float64Array"
+      },
+      {
+        "name": "opts",
+        "type": "PointNearestOptions",
+        "optional": true
+      }
+    ],
+    "returns": "PointNearestResult"
+  },
+  {
+    "name": "matchNearest",
+    "owner": "SpatialIndex",
+    "kind": "method",
+    "description": "Appends nearest-polygon ID and distance columns onto a `DataFrame`.",
+    "signature": "matchNearest(df: DataFrame, xCol: string, yCol: string, opts?: PointMatchNearestOptions): DataFrame",
+    "parameters": [
+      {
+        "name": "df",
+        "type": "DataFrame"
+      },
+      {
+        "name": "xCol",
+        "type": "string"
+      },
+      {
+        "name": "yCol",
+        "type": "string"
+      },
+      {
+        "name": "opts",
+        "type": "PointMatchNearestOptions",
+        "optional": true
+      }
+    ],
+    "returns": "DataFrame"
+  },
+  {
     "name": "NetworkGraph",
     "kind": "class",
     "description": "Topological or spatially-snapped network graph backed by `cosmkiwi-spatial-core`. Supports connected components, switch-aware tracing, flow accumulation, A* routing, and compact binary CSR `.graph.bin` export for edge WASM runtimes."

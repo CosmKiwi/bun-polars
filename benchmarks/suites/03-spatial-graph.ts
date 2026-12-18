@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { DataFrame, NetworkGraph, SpatialIndex, liveHandleCount } from "../../packages/bun-polars/src/index";
+import { DataFrame, LineIndex, NetworkGraph, SpatialIndex, liveHandleCount } from "../../packages/bun-polars/src/index";
 import { DATA_DIR, timeBench, type BenchResult } from "./common";
 
 const zonesPath = join(DATA_DIR, "zones.parquet");
@@ -179,6 +179,23 @@ export function runSpatialGraphSuite(): BenchResult[] {
         }
       }
       return { rows: reachCount, checksum: reachCount };
+    }),
+  );
+
+  // S4: LineIndex Snap (50k points x 50k lines, geographic Haversine with 5 km cutoff)
+  results.push(
+    timeBench("spatial", "S4: LineIndex Snap (50k x 50k lines)", "bun-polars (Rust rstar)", () => {
+      using lines = DataFrame.readParquet(linesPath, { columns: ["id", "geom"] });
+      using pts = DataFrame.readParquet(pointsPath, { columns: ["lon", "lat"], nRows: 50_000 });
+      using lineIdx = LineIndex.fromWkb(lines, { idCol: "id", geomCol: "geom" });
+      const xs = pts.getTypedArray("lon").data as Float64Array;
+      const ys = pts.getTypedArray("lat").data as Float64Array;
+      const snapped = lineIdx.nearest(xs, ys, { maxDistanceMeters: 5_000, crsMode: "geographic" });
+      let matchedCount = 0;
+      for (let i = 0; i < snapped.lineIds.length; i++) {
+        if (snapped.lineIds[i] !== null) matchedCount++;
+      }
+      return { rows: matchedCount, checksum: matchedCount };
     }),
   );
 

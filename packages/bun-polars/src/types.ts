@@ -276,6 +276,102 @@ export interface ShortestPathResult {
   totalCost: number;
 }
 
+export interface PointIndexCoordsOptions {
+  /** Column containing point identifiers (cast to `String`). */
+  idCol: string;
+  /** Column containing X / longitude coordinates (`Float64`). */
+  xCol: string;
+  /** Column containing Y / latitude coordinates (`Float64`). */
+  yCol: string;
+}
+
+export interface PointIndexWkbOptions {
+  /** Column containing point identifiers (cast to `String`). */
+  idCol: string;
+  /** Binary WKB column containing `Point` or `MultiPoint` geometries. */
+  geomCol: string;
+}
+
+export type PointIndexParquetOptions = PointIndexCoordsOptions | PointIndexWkbOptions;
+
+export interface PointNearestOptions {
+  /** Optional maximum search distance in meters (or projected units). */
+  maxDistanceMeters?: number;
+  /** Distance metric: `"geographic"` (Haversine meters, default) or `"projected"` (Euclidean). */
+  crsMode?: CrsMode;
+}
+
+export interface PointMatchNearestOptions extends PointNearestOptions {
+  /** Output column name for the matched target point ID (default `"nearest_id"`). */
+  targetCol?: string;
+  /** Output column name for the exact distance (default `"distance_m"`). */
+  distanceCol?: string;
+}
+
+export interface PointWithinToleranceOptions {
+  /** Distance metric: `"geographic"` (Haversine meters, default) or `"projected"` (Euclidean). */
+  crsMode?: CrsMode;
+}
+
+/** Batch nearest-neighbor result over `N` query points. */
+export interface PointNearestResult {
+  /** Matched target point ID per query (`null` when no match within `maxDistanceMeters` or invalid query). */
+  ids: (string | null)[];
+  /** Exact distance in meters (or projected units) per query (`NaN` sentinel on no-match). */
+  distances: Float64Array;
+}
+
+/** Many-to-many radius lookup result (sorted deterministically by `(queryIdx, distance, targetId)`). */
+export interface PointWithinToleranceResult {
+  /** 0-based query row index for each matched pair. */
+  queryIndices: Uint32Array;
+  /** Matched target point ID for each pair. */
+  targetIds: string[];
+  /** Exact distance in meters (or projected units) for each pair. */
+  distances: Float64Array;
+}
+
+export interface LineIndexOptions {
+  /** Column containing line identifiers (cast to `String`). */
+  idCol: string;
+  /** Binary WKB column containing `LineString` / `MultiLineString` geometries. */
+  geomCol: string;
+}
+
+/** Batch nearest-line snapping result over `N` query points (`0xFFFF_FFFF` / `NaN` / `null` on no-match). */
+export interface LineNearestResult {
+  /** Matched line ID per query (`null` on no-match). */
+  lineIds: (string | null)[];
+  /** Original 0-based source row index (`edge_idx`) of the matched line (`0xFFFFFFFF` on no-match). */
+  edgeIndices: Uint32Array;
+  /** Exact snap distance in meters (or projected units; `NaN` on no-match). */
+  distances: Float64Array;
+  /** X / longitude coordinate of the snapped point on the line (`NaN` on no-match). */
+  snapXs: Float64Array;
+  /** Y / latitude coordinate of the snapped point on the line (`NaN` on no-match). */
+  snapYs: Float64Array;
+  /** Normalized linear-referencing fraction (`0.0..=1.0`) along the total (multipart) line length (`NaN` on no-match). */
+  fractions: Float64Array;
+}
+
+/** Many-to-many radius line snapping result (deduplicated to the closest segment per `(queryIdx, line)`). */
+export interface LineWithinToleranceResult {
+  /** 0-based query row index for each matched pair. */
+  queryIndices: Uint32Array;
+  /** Matched line ID. */
+  lineIds: string[];
+  /** Original 0-based source row index (`edge_idx`) of the matched line. */
+  edgeIndices: Uint32Array;
+  /** Exact snap distance in meters (or projected units). */
+  distances: Float64Array;
+  /** X / longitude coordinate of the snapped point on the line. */
+  snapXs: Float64Array;
+  /** Y / latitude coordinate of the snapped point on the line. */
+  snapYs: Float64Array;
+  /** Normalized linear-referencing fraction (`0.0..=1.0`) along the total (multipart) line length. */
+  fractions: Float64Array;
+}
+
 /** Uniform scalar value returned by `Column.get(index)`. */
 export type ColumnScalar =
   | number
