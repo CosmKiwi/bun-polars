@@ -117,7 +117,16 @@ export function validateDataFrame(
   df: ValidatableDataFrame,
   contract: DataContract,
 ): ValidationReport {
-  const profile = df.profile(contract.profileOpts);
+  const uniqueCols = (contract.columns ?? [])
+    .filter((r) => r.unique === true)
+    .map((r) => r.column);
+  const effectiveProfileOpts: ProfileOptions = contract.profileOpts
+    ? contract.profileOpts
+    : {
+        topK: 0,
+        cardinalityColumns: uniqueCols,
+      };
+  const profile = df.profile(effectiveProfileOpts);
   const rowCount = profile.metadata.totalRows;
   const colMap = new Map<string, ColumnProfile>(profile.columns.map((c) => [c.name, c]));
   const checks: ValidationCheckResult[] = [];

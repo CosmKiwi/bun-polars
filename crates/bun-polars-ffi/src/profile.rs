@@ -17,6 +17,9 @@ pub struct ProfileOpts {
     pub top_k: Option<usize>,
     pub sample_rows: Option<usize>,
     pub include_binary: Option<bool>,
+    /// Optional subset of columns for which to compute cardinality/entropy/topK.
+    /// When `Some([])`, skips all `value_counts()` / `n_unique()` hash tables.
+    pub cardinality_columns: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -476,6 +479,7 @@ fn profile_series(
     profiled_rows: usize,
     top_k_limit: usize,
     include_binary: bool,
+    compute_cardinality: bool,
 ) -> Result<ColumnProfile, String> {
     let name = s.name().to_string();
     let dt = s.dtype();
@@ -517,10 +521,40 @@ fn profile_series(
         });
     }
 
-    let non_null = s.drop_nulls();
-    let (unique_count, entropy_bits, entropy_norm, top_k) =
-        compute_vc_entropy_and_top_k(&non_null, non_null_count, top_k_limit)?;
-    let uniqueness_ratio = (unique_count as f64) / (non_null_count as f64);
+    let owned_non_null;
+    let non_null: &Series = if null_count == 0 {
+        s
+    } else {
+        owned_non_null = s.drop_nulls();
+        &owned_non_null
+    };
+
+    let (unique_count, uniqueness_ratio, entropy_bits, entropy_norm, top_k) =
+        if !compute_cardinality {
+            (None, None, None, None, None)
+        } else if top_k_limit == 0 {
+            let u = non_null
+                .n_unique()
+                .map_err(|e| format!("n_unique failed for '{}': {e}", name))?
+                as u64;
+            (
+                Some(u),
+                Some((u as f64) / (non_null_count as f64)),
+                None,
+                None,
+                None,
+            )
+        } else {
+            let (u, eb, en, tk) =
+                compute_vc_entropy_and_top_k(non_null, non_null_count, top_k_limit)?;
+            (
+                Some(u),
+                Some((u as f64) / (non_null_count as f64)),
+                Some(eb),
+                Some(en),
+                Some(tk),
+            )
+        };
 
     let mut min_val: Option<JsonValue> = None;
     let mut max_val: Option<JsonValue> = None;
@@ -612,8 +646,8 @@ fn profile_series(
         null_pct,
         non_null_count,
         skipped: false,
-        unique_count: Some(unique_count),
-        uniqueness_ratio: Some(uniqueness_ratio),
+        unique_count,
+        uniqueness_ratio,
         min: min_val,
         max: max_val,
         mean: mean_val,
@@ -621,9 +655,9 @@ fn profile_series(
         nan_count,
         inf_count,
         empty_string_count,
-        entropy_bits: Some(entropy_bits),
-        entropy_norm: Some(entropy_norm),
-        top_k: Some(top_k),
+        entropy_bits,
+        entropy_norm,
+        top_k,
     };
     let advisory = infer_advisory(&name, dt, &stats, numeric_bounds);
 
@@ -689,11 +723,16 @@ pub fn profile_df(df: &DataFrame, opts: &ProfileOpts) -> Result<String, String> 
             .column(col_name)
             .map_err(|e| format!("Column '{col_name}' not found: {e}"))?;
         let s = col.as_materialized_series();
+        let compute_card = match &opts.cardinality_columns {
+            Some(list) => list.iter().any(|c| c == col_name),
+            None => true,
+        };
         columns.push(profile_series(
             s,
             profiled_rows,
             top_k_limit,
             include_binary,
+            compute_card,
         )?);
     }
 

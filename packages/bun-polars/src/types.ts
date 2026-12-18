@@ -188,12 +188,47 @@ export interface GeometryLengthOptions {
 
 export interface AllocateLineOptions {
   geomCol: string;
-  mode?: "weights" | "clipped";
+  /**
+   * - `"weights"` (default): 1:N allocation rows conserving total length.
+   * - `"clipped"`: 1:N rows including clipped WKB geometry parts.
+   * - `"dominant"`: 1:1 winning `poly_id` per input row (highest share, ties broken lexicographically).
+   */
+  mode?: "weights" | "clipped" | "dominant";
   boundaryMode?: "split" | "first" | "allow_overlap";
   includeUnallocated?: boolean;
-  /** Preserve parent DataFrame columns on output rows (defaults to `true` for `"clipped"`, `false` for `"weights"`). */
+  /** Preserve parent DataFrame columns on output rows (defaults to `true` for `"clipped"`, `false` for `"weights"` / `"dominant"`). */
   preserveParentColumns?: boolean;
   crsMode?: CrsMode;
+}
+
+export interface GeometryBoundsBuffers {
+  minX: Float64Array;
+  minY: Float64Array;
+  maxX: Float64Array;
+  maxY: Float64Array;
+  /** Dense validity mask (`1` = valid finite bbox, `0` = null/empty geometry), omitted if all valid. */
+  validity?: Uint8Array;
+}
+
+export interface SimplifyOptions {
+  /** Target column name (defaults to overwriting `geomCol`). */
+  targetCol?: string;
+  /** Simplification algorithm: `"rdp"` (Ramer–Douglas–Peucker, default) or `"vw"` (Visvalingam–Whyatt). */
+  algorithm?: "rdp" | "vw";
+  /** When `true`, uses topology-preserving Visvalingam–Whyatt simplification (preserves polygon validity & holes). */
+  preserveTopology?: boolean;
+}
+
+export interface PolygonCentroidsOptions {
+  /** `"centroid"` (default, area-weighted for MultiPolygon) or `"interior_point"` (guaranteed inside polygon). */
+  mode?: "centroid" | "interior_point";
+}
+
+export interface CentroidsBuffers {
+  x: Float64Array;
+  y: Float64Array;
+  /** Dense validity mask (`1` = valid finite point, `0` = null/empty geometry), omitted if all valid. */
+  validity?: Uint8Array;
 }
 
 export type Bounds = readonly [minX: number, minY: number, maxX: number, maxY: number];
@@ -207,7 +242,10 @@ export interface TriangulationBuffers {
 export interface NetworkFromEdgesOptions {
   fromCol: string;
   toCol: string;
-  lengthCol: string;
+  /** Optional physical edge length column (meters for GIS networks). Defaults to unit weight `1.0` if omitted alongside `weightCol`. */
+  lengthCol?: string;
+  /** Optional abstract edge cost/weight column (preferred over `lengthCol` for non-GIS/entity graphs). */
+  weightCol?: string;
   openCol?: string;
   directed?: boolean;
 }
@@ -312,6 +350,11 @@ export interface ProfileOptions {
   sampleRows?: number;
   /** When `true`, profiles `Binary` columns instead of skipping their values (default `false`). */
   includeBinary?: boolean;
+  /**
+   * Optional subset of columns for which to compute cardinality/entropy/topK.
+   * Passing `[]` skips `value_counts()` / `n_unique()` hash tables completely.
+   */
+  cardinalityColumns?: readonly string[];
 }
 
 export interface ProfileMetadata {

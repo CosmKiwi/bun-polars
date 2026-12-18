@@ -1,6 +1,6 @@
 # Roadmap
 
-This document tracks shipped milestones (`0.1.x` → `0.2.4`) and planned work for `@cosmkiwi/bun-polars` and `@cosmkiwi/edge-spatial-wasm`. With `0.2.0`–`0.2.4` production hardening, exploratory/AI-native DX, profiling/contracts, and out-of-core streaming complete, the next milestones (`0.2.5`–`0.2.6`) focus on **spatial geometry completeness and proximity indexes**.
+This document tracks shipped milestones (`0.1.x` → `0.2.5`) and planned work for `@cosmkiwi/bun-polars` and `@cosmkiwi/edge-spatial-wasm`. With `0.2.0`–`0.2.5` production hardening, exploratory/AI-native DX, profiling/contracts, streaming, and spatial geometry prep complete, the next milestone (`0.2.6`) focuses on **spatial proximity indexes (`PointIndex`, `SpatialIndex.nearest`, `LineIndex`)**.
 
 ---
 
@@ -98,16 +98,28 @@ Expanded `@cosmkiwi/bun-polars` from a columnar SQL engine into a full data-qual
 
 ---
 
-## `0.2.x` — Spatial Completeness & Proximity Indexes (Next: `0.2.5`–`0.2.6`)
+## `0.2.5` — Spatial Geometry Prep, Dominant Allocation & Fast Validation (Shipped)
+
+Completed pure-Rust geometry preparation (`cosmkiwi-spatial-core` + `edge-spatial-wasm` + `bun-polars-ffi`, zero new Rust crates) and eliminated unnecessary cardinality work during `df.validate()`:
+
+- **Fast `df.validate()` / `df.profile()` Cardinality Scoping:**
+  - Added `cardinalityColumns?: readonly string[]` to `ProfileOptions`, a direct `non_null.n_unique()` fast path when `topK: 0`, and zero-copy `drop_nulls()` skip when `nullCount === 0`.
+  - `df.validate()` automatically passes `{ topK: 0, cardinalityColumns: uniqueCols }` unless overridden, skipping `value_counts()` hash/sort tables on non-`unique` columns.
+- **Spatial Geometry Prep & Dominant Allocation (Native + `wasm32`):**
+  - `mode: "dominant"` on `df.allocateLineToPolygons()` (1:1 winning `poly_id` per input row with deterministic lexicographical tie-breaking) plus mixed `Point` / `MultiPoint` WKB support alongside `LineString` / `MultiLineString`.
+  - `df.geometryBounds(geomCol)` (parallel WKB pass returning contiguous `minX, minY, maxX, maxY` `Float64Array`s) + `geometryBoundsWkb()` in `@cosmkiwi/edge-spatial-wasm`.
+  - `df.simplify(geomCol, tolerance, { targetCol?, algorithm?: "rdp" | "vw", preserveTopology? })` + `simplifyWkb()` in `@cosmkiwi/edge-spatial-wasm`.
+  - `df.polygonCentroids(geomCol, { mode?: "centroid" | "interior_point" })` (area-weighted centroids & guaranteed interior points) + `polygonCentroidWkb()` in `@cosmkiwi/edge-spatial-wasm`.
+  - Optional `weightCol` / `lengthCol` on `NetworkGraph.fromEdges()` (defaults to unit weight `1.0` for hop-only / non-GIS entity graphs).
+
+---
+
+## `0.2.x` — Spatial Proximity Indexes & AX Observability (Next: `0.2.6`)
 
 - **Opt-In Local AX Call-Trace Logging (`BUN_POLARS_TRACE`):**
   - Strictly opt-in, off-by-default append-only JSONL trace (`BUN_POLARS_TRACE=path/to/trace.jsonl`, single boolean check when disabled) recording only `{ ts, session, category, fn, topic?, ok, err?, ms }` (direct public calls only, zero row values, arguments, or file paths) to empirically measure proactive vs. reactive `help()` usage and agent error recovery.
-- **Spatial Proximity, Centroids & Geometry Prep (`cosmkiwi-spatial-core`, native + `wasm32`):**
-  - Zero new crate dependencies (`geo`, `rstar`, `wkb_io`), compiling cleanly to both multi-threaded native `bun:ffi` (`rayon`) and single-threaded `wasm32`:
-    - `mode: "dominant"` on line-to-polygon allocation (1:1 highest-share `poly_id` per `row_idx`, deterministic tie-breaking, plus mixed `Point` + `LineString` WKB support alongside `weights` and `clipped`).
-    - `df.geometryBounds(geomCol)` (parallel WKB pass returning contiguous `minX, minY, maxX, maxY` typed arrays) and `df.simplify(geomCol, tolerance, { algorithm?: "rdp" | "vw", preserveTopology? })` (`geo::Simplify` / `geo::SimplifyVwPreserve`) to support JS-free vector tile preparation.
-    - `df.polygonCentroids(geomCol, { mode?: "centroid" | "interior_point" })` — parallel `geo::Centroid` and guaranteed-interior `geo::InteriorPoint` extraction returning contiguous TypedArrays or WKB points.
-    - General entity-graph ergonomics on `NetworkGraph.fromEdges()`: optional `weightCol` alongside `lengthCol` (defaulting to unit weight `1.0` for hop-only / non-GIS entity, k-NN, and contagion graphs).
+- **Spatial Proximity Indexes (`cosmkiwi-spatial-core`, native + `wasm32`):**
+  - Zero new crate dependencies (`geo`, `rstar`, `wkb_io`), compiling cleanly to both multi-threaded native `bun:ffi` (`rayon`) and single-threaded `wasm32`, with a shared internal `fromParquetCached()` cache abstraction:
     - `PointIndex` (`fromCoords` / `fromWkb`, `nearest`, `withinTolerance`) — point-to-nearest-point and radius lookups via `rstar` for reverse-geocoding and point-enrichment workloads.
     - `SpatialIndex.nearest(xs, ys, { maxDistanceMeters?, crsMode? })` — R-Tree nearest-polygon lookup (`k=1`) using CRS-specific conservative distance bounds (`cos(max(|lat|))` with large-extent/antimeridian fallback) and exact geometry distance verification.
     - `LineIndex` (`fromWkb` / `fromParquetCached`, `nearest`, `withinTolerance`) — point-to-nearest-line and corridor/buffer searches returning flat TypedArrays / CSR pair tables (`line_id`, `distance_m`, snapped `snap_x`/`snap_y`, and `0.0..1.0` linear-referencing `fraction`), plus decoupled demand-to-edge snapping for `NetworkGraph`.

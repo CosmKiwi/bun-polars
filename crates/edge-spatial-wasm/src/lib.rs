@@ -4,6 +4,10 @@
 //! `SharedArrayBuffer` dependencies and clean ESM + `.d.ts` bindings via `wasm-bindgen --target bundler|web`.
 
 use cosmkiwi_spatial_core::clipping::clip_to_bounds;
+use cosmkiwi_spatial_core::geom_prep::{
+    CentroidMode, SimplifyAlgorithm, geometry_bounds_single_wkb, polygon_centroid_single_wkb,
+    simplify_single_wkb,
+};
 use cosmkiwi_spatial_core::length::{CrsMode, batch_geometry_length_wkb};
 use cosmkiwi_spatial_core::network::{NetworkGraph, TraceDirection, TraceOpts};
 use cosmkiwi_spatial_core::spatial_index::SpatialIndex as CoreSpatialIndex;
@@ -282,7 +286,7 @@ impl WasmTriangulation {
     }
 }
 
-/// Triangulates a single WKB `Polygon`/`MultiPolygon` using `earcutr`.
+/// Triangulates a single WKB `Polygon`/`MultiPolygon` using `geo` (`earcut`).
 #[wasm_bindgen(js_name = triangulatePolygonWkb)]
 pub fn triangulate_polygon_wkb(wkb: &[u8]) -> Result<WasmTriangulation, JsValue> {
     let res = triangulate_polygons_wkb(&[Some(wkb)]).map_err(to_js_err)?;
@@ -290,6 +294,40 @@ pub fn triangulate_polygon_wkb(wkb: &[u8]) -> Result<WasmTriangulation, JsValue>
         vertices: res.vertices,
         indices: res.indices,
     })
+}
+
+/// Computes `[minX, minY, maxX, maxY]` for a single WKB geometry, returning `undefined` if empty.
+#[wasm_bindgen(js_name = geometryBoundsWkb)]
+pub fn geometry_bounds_wkb(wkb: &[u8]) -> Result<Option<Vec<f64>>, JsValue> {
+    let bounds = geometry_bounds_single_wkb(wkb).map_err(to_js_err)?;
+    Ok(bounds.map(|b| b.to_vec()))
+}
+
+/// Simplifies a single WKB geometry in its native coordinate units (`"rdp"` or `"vw"`).
+#[wasm_bindgen(js_name = simplifyWkb)]
+pub fn simplify_wkb(
+    wkb: &[u8],
+    tolerance: f64,
+    algorithm: Option<String>,
+    preserve_topology: Option<bool>,
+) -> Result<Vec<u8>, JsValue> {
+    let alg = match algorithm.as_deref() {
+        Some(a) => SimplifyAlgorithm::parse(a).map_err(to_js_err)?,
+        None => SimplifyAlgorithm::Rdp,
+    };
+    simplify_single_wkb(wkb, tolerance, alg, preserve_topology.unwrap_or(false)).map_err(to_js_err)
+}
+
+/// Computes `[x, y]` centroid (`"centroid"`) or guaranteed interior point (`"interior_point"`)
+/// for a single WKB geometry, returning `undefined` if empty/degenerate.
+#[wasm_bindgen(js_name = polygonCentroidWkb)]
+pub fn polygon_centroid_wkb(wkb: &[u8], mode: Option<String>) -> Result<Option<Vec<f64>>, JsValue> {
+    let m = match mode.as_deref() {
+        Some(s) => CentroidMode::parse(s).map_err(to_js_err)?,
+        None => CentroidMode::Centroid,
+    };
+    let pt = polygon_centroid_single_wkb(wkb, m).map_err(to_js_err)?;
+    Ok(pt.map(|p| p.to_vec()))
 }
 
 #[cfg(test)]

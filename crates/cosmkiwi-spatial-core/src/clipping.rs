@@ -15,6 +15,7 @@ pub enum AllocationMode {
     #[default]
     Weights,
     Clipped,
+    Dominant,
 }
 
 impl AllocationMode {
@@ -22,8 +23,9 @@ impl AllocationMode {
         match s.to_ascii_lowercase().as_str() {
             "weights" => Ok(Self::Weights),
             "clipped" => Ok(Self::Clipped),
+            "dominant" => Ok(Self::Dominant),
             other => Err(format!(
-                "unsupported allocation mode '{other}' (expected 'weights' or 'clipped')"
+                "unsupported allocation mode '{other}' (expected 'weights', 'clipped', or 'dominant')"
             )),
         }
     }
@@ -247,12 +249,97 @@ pub fn allocate_lines_to_polygons(
 ) -> Result<Vec<LineAllocationRow>, String> {
     let per_row: Vec<Result<Vec<LineAllocationRow>, String>> = par::map_indices(wkbs.len(), |i| {
         let Some(bytes) = wkbs[i] else {
-            return Ok(Vec::new());
+            return Ok(if opts.mode == AllocationMode::Dominant {
+                vec![LineAllocationRow {
+                    row_idx: i as u32,
+                    poly_id: None,
+                    allocated_m: 0.0,
+                    share: 0.0,
+                    clipped_wkb: None,
+                }]
+            } else {
+                Vec::new()
+            });
         };
         let geom = parse_wkb(bytes)?;
-        let Some(mls) = geometry_to_multilinestring(geom) else {
-            return Ok(Vec::new());
+
+        // Support Point / MultiPoint WKB alongside LineString / MultiLineString
+        let point_opt = match &geom {
+            Geometry::Point(p) => Some(*p),
+            Geometry::MultiPoint(mp) => mp.0.first().copied(),
+            _ => None,
         };
+        if let Some(pt) = point_opt {
+            if let Some(pid) = index.lookup_point(pt) {
+                return Ok(vec![LineAllocationRow {
+                    row_idx: i as u32,
+                    poly_id: Some(pid.to_string()),
+                    allocated_m: 0.0,
+                    share: 1.0,
+                    clipped_wkb: if opts.mode == AllocationMode::Clipped {
+                        Some(encode_wkb(&Geometry::Point(pt)))
+                    } else {
+                        None
+                    },
+                }]);
+            }
+            return Ok(
+                if opts.include_unallocated || opts.mode == AllocationMode::Dominant {
+                    vec![LineAllocationRow {
+                        row_idx: i as u32,
+                        poly_id: None,
+                        allocated_m: 0.0,
+                        share: 0.0,
+                        clipped_wkb: None,
+                    }]
+                } else {
+                    Vec::new()
+                },
+            );
+        }
+
+        let Some(mls) = geometry_to_multilinestring(geom) else {
+            return Ok(if opts.mode == AllocationMode::Dominant {
+                vec![LineAllocationRow {
+                    row_idx: i as u32,
+                    poly_id: None,
+                    allocated_m: 0.0,
+                    share: 0.0,
+                    clipped_wkb: None,
+                }]
+            } else {
+                Vec::new()
+            });
+        };
+
+        if opts.mode == AllocationMode::Dominant {
+            let weights_opts = AllocateOpts {
+                mode: AllocationMode::Weights,
+                include_unallocated: false,
+                ..opts
+            };
+            let mut rows = allocate_single_line(index, i as u32, mls, weights_opts);
+            rows.retain(|r| r.poly_id.is_some());
+            // Deterministic tie-breaking: highest share wins (within 1e-12), then lexicographically smallest poly_id.
+            rows.sort_by(|a, b| {
+                let diff = b.share - a.share;
+                if diff.abs() > 1e-12 {
+                    b.share
+                        .partial_cmp(&a.share)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                } else {
+                    a.poly_id.cmp(&b.poly_id)
+                }
+            });
+            return Ok(vec![rows.into_iter().next().unwrap_or(LineAllocationRow {
+                row_idx: i as u32,
+                poly_id: None,
+                allocated_m: 0.0,
+                share: 0.0,
+                clipped_wkb: None,
+            })]);
+        }
+
         Ok(allocate_single_line(index, i as u32, mls, opts))
     });
 
