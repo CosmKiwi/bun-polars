@@ -1027,7 +1027,65 @@ pub unsafe extern "C" fn bp_df_clip_to_bounds(
     })
 }
 
-/// Triangulates WKB polygons in parallel using `earcutr`, returning raw byte buffers for
+/// Computes parallel WKB bounding boxes (`min_x`, `min_y`, `max_x`, `max_y`), returning a `DataFrame` handle.
+///
+/// # Safety
+/// `geom_ptr` must be valid for `geom_len` UTF-8 bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_df_geometry_bounds(
+    df_handle: u64,
+    geom_ptr: *const u8,
+    geom_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| unsafe {
+        let geom_col = abi::read_str(geom_ptr, geom_len)?;
+        let out_df = registry::with_df(df_handle, |df| {
+            spatial_bridge::df_geometry_bounds(df, geom_col)
+        })?;
+        Ok(registry::insert(HandleEntry::DataFrame(out_df)))
+    })
+}
+
+/// Simplifies WKB geometries in parallel (`rdp` or `vw`), returning a new `DataFrame` handle.
+///
+/// # Safety
+/// `opts_ptr` must be valid for `opts_len` UTF-8 JSON bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_df_simplify(
+    df_handle: u64,
+    opts_ptr: *const u8,
+    opts_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| unsafe {
+        let req: spatial_bridge::SimplifyRequest = abi::read_json(opts_ptr, opts_len)?;
+        let out_df = registry::with_df(df_handle, |df| spatial_bridge::df_simplify(df, &req))?;
+        Ok(registry::insert(HandleEntry::DataFrame(out_df)))
+    })
+}
+
+/// Computes parallel WKB centroids or interior points (`x`, `y`), returning a `DataFrame` handle.
+///
+/// # Safety
+/// Input pointers must be valid for their respective UTF-8 byte lengths.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_df_polygon_centroids(
+    df_handle: u64,
+    geom_ptr: *const u8,
+    geom_len: usize,
+    mode_ptr: *const u8,
+    mode_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| unsafe {
+        let geom_col = abi::read_str(geom_ptr, geom_len)?;
+        let mode = abi::read_str(mode_ptr, mode_len)?;
+        let out_df = registry::with_df(df_handle, |df| {
+            spatial_bridge::df_polygon_centroids(df, geom_col, mode)
+        })?;
+        Ok(registry::insert(HandleEntry::DataFrame(out_df)))
+    })
+}
+
+/// Triangulates WKB polygons in parallel using `geo` (`earcut`), returning raw byte buffers for
 /// `vertices (f64)`, `indices (u32)`, and `feature_offsets (u32)`.
 ///
 /// # Safety

@@ -638,6 +638,62 @@ export const HELP_ITEMS: readonly HelpItem[] = [
     "returns": "DataFrame"
   },
   {
+    "name": "geometryBounds",
+    "owner": "DataFrame",
+    "kind": "method",
+    "description": "Parallel WKB pass computing contiguous `(minX, minY, maxX, maxY)` bounding boxes. Ideal for vector tile prep and generating GeoParquet / `hyparquet` bbox pruning columns.",
+    "signature": "geometryBounds(geomCol: string): GeometryBoundsBuffers",
+    "parameters": [
+      {
+        "name": "geomCol",
+        "type": "string"
+      }
+    ],
+    "returns": "GeometryBoundsBuffers"
+  },
+  {
+    "name": "simplify",
+    "owner": "DataFrame",
+    "kind": "method",
+    "description": "Simplifies WKB geometries in parallel (`\"rdp\"` or `\"vw\"`, with optional `preserveTopology`), returning a new `DataFrame` with simplified WKB written to `opts.targetCol ?? geomCol`. Note: `tolerance` is in the geometry's native coordinate units (degrees for EPSG:4326, meters for projected CRS).",
+    "signature": "simplify(geomCol: string, tolerance: number, opts?: SimplifyOptions): DataFrame",
+    "parameters": [
+      {
+        "name": "geomCol",
+        "type": "string"
+      },
+      {
+        "name": "tolerance",
+        "type": "number"
+      },
+      {
+        "name": "opts",
+        "type": "SimplifyOptions",
+        "optional": true
+      }
+    ],
+    "returns": "DataFrame"
+  },
+  {
+    "name": "polygonCentroids",
+    "owner": "DataFrame",
+    "kind": "method",
+    "description": "Parallel WKB pass extracting polygon centroids (`mode: \"centroid\"`, area-weighted for MultiPolygons) or guaranteed interior points (`mode: \"interior_point\"`), returning contiguous `{ x: Float64Array, y: Float64Array, validity? }`.",
+    "signature": "polygonCentroids(geomCol: string, opts?: PolygonCentroidsOptions): CentroidsBuffers",
+    "parameters": [
+      {
+        "name": "geomCol",
+        "type": "string"
+      },
+      {
+        "name": "opts",
+        "type": "PolygonCentroidsOptions",
+        "optional": true
+      }
+    ],
+    "returns": "CentroidsBuffers"
+  },
+  {
     "name": "triangulatePolygons",
     "owner": "DataFrame",
     "kind": "method",

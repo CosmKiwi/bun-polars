@@ -7,6 +7,9 @@
 use cosmkiwi_spatial_core::clipping::{
     AllocateOpts, AllocationMode, BoundaryMode, allocate_lines_to_polygons, clip_to_bounds,
 };
+use cosmkiwi_spatial_core::geom_prep::{
+    CentroidMode, SimplifyAlgorithm, geometry_bounds_wkb, polygon_centroids_wkb, simplify_wkb,
+};
 use cosmkiwi_spatial_core::length::{CrsMode, batch_geometry_length_wkb, coords_length};
 use cosmkiwi_spatial_core::network::{
     CycleHandling, NetworkGraph, ShortestPathResult, TraceDirection, TraceOpts,
@@ -360,6 +363,106 @@ pub fn df_triangulate_polygons(
 }
 
 // ---------------------------------------------------------------------------
+// Geometry Preparation (Bounds, Simplify, Centroids)
+// ---------------------------------------------------------------------------
+
+pub fn df_geometry_bounds(df: &DataFrame, geom_col: &str) -> Result<DataFrame, String> {
+    let geom_series = df
+        .column(geom_col)
+        .map_err(|e| e.to_string())?
+        .as_materialized_series()
+        .rechunk();
+    let wkbs = extract_wkb_slices(&geom_series)?;
+    let batch = geometry_bounds_wkb(&wkbs)?;
+
+    let to_opt = |vals: &[f64]| -> Vec<Option<f64>> {
+        vals.iter()
+            .zip(batch.validity.iter())
+            .map(|(&v, &ok)| if ok == 1 { Some(v) } else { None })
+            .collect()
+    };
+
+    let cols: Vec<Column> = vec![
+        Series::new("min_x".into(), to_opt(&batch.min_x)).into(),
+        Series::new("min_y".into(), to_opt(&batch.min_y)).into(),
+        Series::new("max_x".into(), to_opt(&batch.max_x)).into(),
+        Series::new("max_y".into(), to_opt(&batch.max_y)).into(),
+    ];
+    DataFrame::new_infer_height(cols).map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SimplifyRequest {
+    pub geom_col: String,
+    pub target_col: Option<String>,
+    pub tolerance: f64,
+    #[serde(default)]
+    pub algorithm: Option<String>,
+    #[serde(default)]
+    pub preserve_topology: Option<bool>,
+}
+
+pub fn df_simplify(df: &DataFrame, req: &SimplifyRequest) -> Result<DataFrame, String> {
+    let alg = match req.algorithm.as_deref() {
+        Some(a) => SimplifyAlgorithm::parse(a)?,
+        None => SimplifyAlgorithm::Rdp,
+    };
+    let geom_series = df
+        .column(&req.geom_col)
+        .map_err(|e| e.to_string())?
+        .as_materialized_series()
+        .rechunk();
+    let wkbs = extract_wkb_slices(&geom_series)?;
+    let simplified = simplify_wkb(
+        &wkbs,
+        req.tolerance,
+        alg,
+        req.preserve_topology.unwrap_or(false),
+    )?;
+    let target = req.target_col.as_deref().unwrap_or(&req.geom_col);
+    let slices: Vec<Option<&[u8]>> = simplified.iter().map(|o| o.as_deref()).collect();
+    let mut out = df.clone();
+    out.with_column(Series::new(target.into(), slices).into())
+        .map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+pub fn df_polygon_centroids(
+    df: &DataFrame,
+    geom_col: &str,
+    mode_str: &str,
+) -> Result<DataFrame, String> {
+    let mode = CentroidMode::parse(mode_str)?;
+    let geom_series = df
+        .column(geom_col)
+        .map_err(|e| e.to_string())?
+        .as_materialized_series()
+        .rechunk();
+    let wkbs = extract_wkb_slices(&geom_series)?;
+    let batch = polygon_centroids_wkb(&wkbs, mode)?;
+
+    let xs: Vec<Option<f64>> = batch
+        .x
+        .iter()
+        .zip(batch.validity.iter())
+        .map(|(&v, &ok)| if ok == 1 { Some(v) } else { None })
+        .collect();
+    let ys: Vec<Option<f64>> = batch
+        .y
+        .iter()
+        .zip(batch.validity.iter())
+        .map(|(&v, &ok)| if ok == 1 { Some(v) } else { None })
+        .collect();
+
+    let cols: Vec<Column> = vec![
+        Series::new("x".into(), xs).into(),
+        Series::new("y".into(), ys).into(),
+    ];
+    DataFrame::new_infer_height(cols).map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------------------
 // NetworkGraph
 // ---------------------------------------------------------------------------
 
@@ -368,7 +471,10 @@ pub fn df_triangulate_polygons(
 pub struct NetworkFromEdgesRequest {
     pub from_col: String,
     pub to_col: String,
-    pub length_col: String,
+    #[serde(default)]
+    pub length_col: Option<String>,
+    #[serde(default)]
+    pub weight_col: Option<String>,
     #[serde(default)]
     pub open_col: Option<String>,
     #[serde(default)]
@@ -381,7 +487,11 @@ pub fn network_from_edges_df(
 ) -> Result<NetworkGraph, String> {
     let from = extract_u32_vec(df, &req.from_col)?;
     let to = extract_u32_vec(df, &req.to_col)?;
-    let (lengths, _) = extract_f64_vec(df, &req.length_col)?;
+    let cost_col = req.weight_col.as_deref().or(req.length_col.as_deref());
+    let weights = match cost_col {
+        Some(col_name) => extract_f64_vec(df, col_name)?.0,
+        None => vec![1.0; from.len()],
+    };
     let open = req
         .open_col
         .as_deref()
@@ -391,7 +501,7 @@ pub fn network_from_edges_df(
     NetworkGraph::from_edges(
         &from,
         &to,
-        &lengths,
+        &weights,
         open.as_deref(),
         req.directed.unwrap_or(true),
     )

@@ -27,6 +27,7 @@ import { validateDataFrame } from "./validate.js";
 import type {
   AllocateLineOptions,
   Bounds,
+  CentroidsBuffers,
   ColumnInput,
   ColumnScalar,
   ConcatOptions,
@@ -35,6 +36,7 @@ import type {
   DataFrameProfile,
   DType,
   FormatTableOptions,
+  GeometryBoundsBuffers,
   GeometryLengthOptions,
   Hash64Options,
   HelpOptions,
@@ -42,9 +44,11 @@ import type {
   NullableTypedArrayInput,
   NumericTypedArray,
   PackedBinaryColumnInput,
+  PolygonCentroidsOptions,
   ProfileOptions,
   ReadParquetOptions,
   SchemaField,
+  SimplifyOptions,
   SqlOptions,
   ToRowsOptions,
   ToTypedArrayOptions,
@@ -711,6 +715,82 @@ export class DataFrame extends NativeHandle {
       maxY,
     );
     return new DataFrame(checkHandle(h, "DataFrame.clipToBounds"));
+  }
+
+  /**
+   * Parallel WKB pass computing contiguous `(minX, minY, maxX, maxY)` bounding boxes.
+   * Ideal for vector tile prep and generating GeoParquet / `hyparquet` bbox pruning columns.
+   */
+  geometryBounds(geomCol: string): GeometryBoundsBuffers {
+    const lib = getNativeLib();
+    const geomBytes = encodeUtf8(geomCol);
+    const h = lib.symbols.bp_df_geometry_bounds(
+      this.handle,
+      bufPtr(geomBytes),
+      BigInt(geomBytes.byteLength),
+    );
+    using boundsDf = new DataFrame(checkHandle(h, "DataFrame.geometryBounds"));
+    const minX = boundsDf.getTypedArray("min_x");
+    const minY = boundsDf.getTypedArray("min_y");
+    const maxX = boundsDf.getTypedArray("max_x");
+    const maxY = boundsDf.getTypedArray("max_y");
+    return {
+      minX: minX.data as Float64Array,
+      minY: minY.data as Float64Array,
+      maxX: maxX.data as Float64Array,
+      maxY: maxY.data as Float64Array,
+      ...(minX.validity ? { validity: minX.validity } : {}),
+    };
+  }
+
+  /**
+   * Simplifies WKB geometries in parallel (`"rdp"` or `"vw"`, with optional `preserveTopology`),
+   * returning a new `DataFrame` with simplified WKB written to `opts.targetCol ?? geomCol`.
+   *
+   * Note: `tolerance` is in the geometry's native coordinate units (degrees for EPSG:4326,
+   * meters for projected CRS).
+   */
+  simplify(geomCol: string, tolerance: number, opts?: SimplifyOptions): DataFrame {
+    const lib = getNativeLib();
+    const payload = encodeJson({
+      geomCol,
+      targetCol: opts?.targetCol,
+      tolerance,
+      algorithm: opts?.algorithm,
+      preserveTopology: opts?.preserveTopology,
+    });
+    const h = lib.symbols.bp_df_simplify(
+      this.handle,
+      bufPtr(payload),
+      BigInt(payload.byteLength),
+    );
+    return new DataFrame(checkHandle(h, "DataFrame.simplify"));
+  }
+
+  /**
+   * Parallel WKB pass extracting polygon centroids (`mode: "centroid"`, area-weighted for
+   * MultiPolygons) or guaranteed interior points (`mode: "interior_point"`), returning
+   * contiguous `{ x: Float64Array, y: Float64Array, validity? }`.
+   */
+  polygonCentroids(geomCol: string, opts?: PolygonCentroidsOptions): CentroidsBuffers {
+    const lib = getNativeLib();
+    const geomBytes = encodeUtf8(geomCol);
+    const modeBytes = encodeUtf8(opts?.mode ?? "centroid");
+    const h = lib.symbols.bp_df_polygon_centroids(
+      this.handle,
+      bufPtr(geomBytes),
+      BigInt(geomBytes.byteLength),
+      bufPtr(modeBytes),
+      BigInt(modeBytes.byteLength),
+    );
+    using ptsDf = new DataFrame(checkHandle(h, "DataFrame.polygonCentroids"));
+    const x = ptsDf.getTypedArray("x");
+    const y = ptsDf.getTypedArray("y");
+    return {
+      x: x.data as Float64Array,
+      y: y.data as Float64Array,
+      ...(x.validity ? { validity: x.validity } : {}),
+    };
   }
 
   /**

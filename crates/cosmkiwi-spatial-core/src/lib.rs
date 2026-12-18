@@ -5,6 +5,7 @@
 //! enabled) and `wasm32-unknown-unknown` (single-threaded).
 
 pub mod clipping;
+pub mod geom_prep;
 pub mod length;
 pub mod network;
 pub mod par;

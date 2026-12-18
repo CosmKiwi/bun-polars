@@ -333,6 +333,18 @@ const FFI_SYMBOLS = {
     ],
     returns: FFIType.u64,
   },
+  bp_df_geometry_bounds: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_df_simplify: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_df_polygon_centroids: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
   bp_df_triangulate_polygons: {
     args: [
       FFIType.u64,
