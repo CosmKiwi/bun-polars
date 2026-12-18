@@ -9,6 +9,7 @@ pub mod geom_prep;
 pub mod length;
 pub mod network;
 pub mod par;
+pub mod proximity;
 pub mod spatial_index;
 pub mod triangulate;
 pub mod wkb_io;
