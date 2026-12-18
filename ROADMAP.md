@@ -114,15 +114,20 @@ Completed pure-Rust geometry preparation (`cosmkiwi-spatial-core` + `edge-spatia
 
 ---
 
-## `0.2.x` — Spatial Proximity Indexes & AX Observability (Next: `0.2.6`)
+## `0.2.6` — Spatial Proximity Indexes & AX Observability (Shipped)
 
-- **Opt-In Local AX Call-Trace Logging (`BUN_POLARS_TRACE`):**
-  - Strictly opt-in, off-by-default append-only JSONL trace (`BUN_POLARS_TRACE=path/to/trace.jsonl`, single boolean check when disabled) recording only `{ ts, session, category, fn, topic?, ok, err?, ms }` (direct public calls only, zero row values, arguments, or file paths) to empirically measure proactive vs. reactive `help()` usage and agent error recovery.
-- **Spatial Proximity Indexes (`cosmkiwi-spatial-core`, native + `wasm32`):**
-  - Zero new crate dependencies (`geo`, `rstar`, `wkb_io`), compiling cleanly to both multi-threaded native `bun:ffi` (`rayon`) and single-threaded `wasm32`, with a shared internal `fromParquetCached()` cache abstraction:
-    - `PointIndex` (`fromCoords` / `fromWkb`, `nearest`, `withinTolerance`) — point-to-nearest-point and radius lookups via `rstar` for reverse-geocoding and point-enrichment workloads.
-    - `SpatialIndex.nearest(xs, ys, { maxDistanceMeters?, crsMode? })` — R-Tree nearest-polygon lookup (`k=1`) using CRS-specific conservative distance bounds (`cos(max(|lat|))` with large-extent/antimeridian fallback) and exact geometry distance verification.
-    - `LineIndex` (`fromWkb` / `fromParquetCached`, `nearest`, `withinTolerance`) — point-to-nearest-line and corridor/buffer searches returning flat TypedArrays / CSR pair tables (`line_id`, `distance_m`, snapped `snap_x`/`snap_y`, and `0.0..1.0` linear-referencing `fraction`), plus decoupled demand-to-edge snapping for `NetworkGraph`.
+Completed the pure-Rust spatial proximity toolkit across native `bun:ffi` (`rayon`) and `@cosmkiwi/edge-spatial-wasm` (`wasm32`, zero new Rust crates), plus opt-in local AX call-trace logging and expanded regression benchmarks:
+
+- **Shared Proximity & Cache Infrastructure (`proximity.rs`, `index-cache.ts`):**
+  - Unified mtime-invalidated `ParquetIndexCache` across `SpatialIndex`, `PointIndex`, and `LineIndex`.
+  - Separated CRS-aware distance and pruning kernels: exact Euclidean AABB lower bounds in `projected` mode, and mathematically conservative Haversine lower bounds (`cos(max(|lat_min|, |lat_max|))` + antimeridian split-envelope wrapping across `±180°`) in `geographic` mode.
+- **Spatial Proximity Indexes (Native + `wasm32`):**
+  - `PointIndex` (`fromCoords`, `fromWkb`, `fromParquetCached`, `nearest`, `withinTolerance`, `matchNearest`, `withinToleranceDf`) with deterministic tie-breaking and explicit `null` / `NaN` no-match sentinels.
+  - `SpatialIndex.nearest()` / `matchNearest()` (`k=1` nearest-polygon lookup with exact exterior + interior-hole distance verification, plus `nearestJson()` in WASM).
+  - `LineIndex` (`fromWkb`, `fromParquetCached`, `nearest`, `withinTolerance`, `matchNearest`, `withinToleranceDf`) with per-segment R-Tree leaves, multipart linear-referencing `fraction` (`0.0..=1.0`), zero-length line handling, per-line deduplication, and preserved `edge_idx` for decoupled demand-to-edge snapping into `NetworkGraph`.
+- **Opt-In Local AX Call-Trace (`BUN_POLARS_TRACE`) & Benchmarks:**
+  - Added off-by-default append-only JSONL tracing (`BUN_POLARS_TRACE=<path|1>`) recording `{ ts, sessionId, category, api, ok, durationMs, errorClass?, meta? }` (top-level calls only, zero data values).
+  - Added `V1`/`V2` (`df.validate()` vs `df.profile()` on 6M `lineitem`) and `S4`/`W4` (`LineIndex` snapping) benchmark suites.
 
 ---
 
@@ -138,6 +143,8 @@ Completed pure-Rust geometry preparation (`cosmkiwi-spatial-core` + `edge-spatia
   - Local OpenStreetMap `.osm.pbf` reader (`readOsmPbf` / `scanOsmPbf` via pure-Rust `osmpbf`) producing Polars DataFrames of nodes and routable edges with WKB geometries that feed directly into `SpatialIndex` (`rstar`) and `NetworkGraph` (native CSR).
   - Tarjan's single-point-of-failure analysis (`bridges()` / `articulationPoints()`) directly over cached CSR adjacency (native + `wasm32`, zero extra dependencies) for identifying critical pipes, cables, and junctions.
   - Incremental graph mutation / dynamic edge-weight overlays without rebuilding the full CSR `.graph.bin`.
+- **Browser / Client Web Worker Orchestration (`@cosmkiwi/edge-spatial-wasm` + `hyparquet`):**
+  - Prototype dedicated Web Worker orchestration (offloading synchronous WASM spatial/graph calls and `hyparquet` Parquet range-reads with `Transferable` typed arrays for 60 FPS UIs without `SharedArrayBuffer`) in consumer applications first, then fold proven RPC/packing patterns back into an optional bundler-friendly helper or companion package.
 - **Enterprise & Interop (`0.3.x+` → `1.0.0`):**
   - **Arrow C Data Interface Interop:** Zero-copy Arrow C Data Interface handoff with explicit ownership/lifetime contracts for interop with other native analytics libraries.
   - **Parquet Column Encryption:** Expose Polars `ParquetEncryptionProperties` / `ParquetDecryptionProperties` for column-level encryption of sensitive fields.

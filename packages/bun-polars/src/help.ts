@@ -1,4 +1,5 @@
 import { HELP_ITEMS, HELP_SCHEMA_VERSION } from "./help-data.generated.js";
+import { traceCall } from "./trace.js";
 import type { HelpItem, HelpOptions, HelpResult } from "./types.js";
 
 function matchesTopic(item: HelpItem, query: string): boolean {
@@ -54,18 +55,25 @@ export function help(topic: string | undefined, opts: { format: "json" }): HelpR
 export function help(topic?: string, opts?: HelpOptions): string | HelpResult;
 export function help(topic?: string, opts?: HelpOptions): string | HelpResult {
   const normalizedTopic = topic?.trim() || undefined;
-  const items: HelpItem[] = normalizedTopic
-    ? HELP_ITEMS.filter((item) => matchesTopic(item, normalizedTopic))
-    : [...HELP_ITEMS];
+  return traceCall(
+    "discovery",
+    "help",
+    () => {
+      const items: HelpItem[] = normalizedTopic
+        ? HELP_ITEMS.filter((item) => matchesTopic(item, normalizedTopic))
+        : [...HELP_ITEMS];
 
-  const result: HelpResult = {
-    version: HELP_SCHEMA_VERSION,
-    ...(normalizedTopic ? { topic: normalizedTopic } : {}),
-    items,
-  };
+      const result: HelpResult = {
+        version: HELP_SCHEMA_VERSION,
+        ...(normalizedTopic ? { topic: normalizedTopic } : {}),
+        items,
+      };
 
-  if (opts?.format === "json") {
-    return result;
-  }
-  return formatHelpText(result);
+      if (opts?.format === "json") {
+        return result;
+      }
+      return formatHelpText(result);
+    },
+    { topic: normalizedTopic, format: opts?.format ?? "text" },
+  );
 }

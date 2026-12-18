@@ -3,6 +3,7 @@ import { DataFrame } from "./data-frame.js";
 import { bufPtr, checkHandle, checkStatus, encodeJson, encodeUtf8, getNativeLib } from "./ffi.js";
 import { NativeHandle } from "./handle.js";
 import { ParquetIndexCache } from "./index-cache.js";
+import { traceCall } from "./trace.js";
 import type {
   PointIndexCoordsOptions,
   PointIndexParquetOptions,
@@ -118,30 +119,39 @@ export class PointIndex extends NativeHandle {
    * No-match rows return `null` in `ids[i]` and `NaN` in `distances[i]`.
    */
   nearest(xs: Float64Array, ys: Float64Array, opts: PointNearestOptions = {}): PointNearestResult {
-    if (xs.length !== ys.length) {
-      throw new Error(`PointIndex.nearest: xs length (${xs.length}) != ys length (${ys.length})`);
-    }
-    const lib = getNativeLib();
-    const optsBytes = encodeJson({
-      maxDistanceMeters: opts.maxDistanceMeters,
-      crsMode: opts.crsMode ?? "geographic",
-    });
-    const h = lib.symbols.bp_point_index_nearest_coords(
-      this.handle,
-      f64SlicePtr(xs),
-      f64SlicePtr(ys),
-      xs.length,
-      bufPtr(optsBytes),
-      optsBytes.byteLength,
+    return traceCall(
+      "execution",
+      "PointIndex.nearest",
+      () => {
+        if (xs.length !== ys.length) {
+          throw new Error(
+            `PointIndex.nearest: xs length (${xs.length}) != ys length (${ys.length})`,
+          );
+        }
+        const lib = getNativeLib();
+        const optsBytes = encodeJson({
+          maxDistanceMeters: opts.maxDistanceMeters,
+          crsMode: opts.crsMode ?? "geographic",
+        });
+        const h = lib.symbols.bp_point_index_nearest_coords(
+          this.handle,
+          f64SlicePtr(xs),
+          f64SlicePtr(ys),
+          xs.length,
+          bufPtr(optsBytes),
+          optsBytes.byteLength,
+        );
+        using df = DataFrame.fromHandle(checkHandle(h, "PointIndex.nearest"));
+        const idView = df.getStringView("target_id");
+        const ids: (string | null)[] = new Array(idView.length);
+        for (let i = 0; i < idView.length; i++) {
+          ids[i] = idView.get(i);
+        }
+        const distances = df.getTypedArray("distance_m").data as Float64Array;
+        return { ids, distances };
+      },
+      { count: xs.length, crsMode: opts.crsMode ?? "geographic" },
     );
-    using df = DataFrame.fromHandle(checkHandle(h, "PointIndex.nearest"));
-    const idView = df.getStringView("target_id");
-    const ids: (string | null)[] = new Array(idView.length);
-    for (let i = 0; i < idView.length; i++) {
-      ids[i] = idView.get(i);
-    }
-    const distances = df.getTypedArray("distance_m").data as Float64Array;
-    return { ids, distances };
   }
 
   /**

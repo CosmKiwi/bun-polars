@@ -3,6 +3,7 @@ import { DataFrame } from "./data-frame.js";
 import { bufPtr, checkHandle, checkStatus, encodeJson, encodeUtf8, getNativeLib } from "./ffi.js";
 import { NativeHandle } from "./handle.js";
 import { ParquetIndexCache } from "./index-cache.js";
+import { traceCall } from "./trace.js";
 import type {
   LineIndexOptions,
   LineNearestResult,
@@ -81,36 +82,43 @@ export class LineIndex extends NativeHandle {
    * No-match rows return `null` in `lineIds[i]`, `0xFFFFFFFF` in `edgeIndices[i]`, and `NaN` in float arrays.
    */
   nearest(xs: Float64Array, ys: Float64Array, opts: PointNearestOptions = {}): LineNearestResult {
-    if (xs.length !== ys.length) {
-      throw new Error(`LineIndex.nearest: xs length (${xs.length}) != ys length (${ys.length})`);
-    }
-    const lib = getNativeLib();
-    const optsBytes = encodeJson({
-      maxDistanceMeters: opts.maxDistanceMeters,
-      crsMode: opts.crsMode ?? "geographic",
-    });
-    const h = lib.symbols.bp_line_index_nearest_coords(
-      this.handle,
-      f64SlicePtr(xs),
-      f64SlicePtr(ys),
-      xs.length,
-      bufPtr(optsBytes),
-      optsBytes.byteLength,
+    return traceCall(
+      "execution",
+      "LineIndex.nearest",
+      () => {
+        if (xs.length !== ys.length) {
+          throw new Error(`LineIndex.nearest: xs length (${xs.length}) != ys length (${ys.length})`);
+        }
+        const lib = getNativeLib();
+        const optsBytes = encodeJson({
+          maxDistanceMeters: opts.maxDistanceMeters,
+          crsMode: opts.crsMode ?? "geographic",
+        });
+        const h = lib.symbols.bp_line_index_nearest_coords(
+          this.handle,
+          f64SlicePtr(xs),
+          f64SlicePtr(ys),
+          xs.length,
+          bufPtr(optsBytes),
+          optsBytes.byteLength,
+        );
+        using df = DataFrame.fromHandle(checkHandle(h, "LineIndex.nearest"));
+        const idView = df.getStringView("line_id");
+        const lineIds: (string | null)[] = new Array(idView.length);
+        for (let i = 0; i < idView.length; i++) {
+          lineIds[i] = idView.get(i);
+        }
+        return {
+          lineIds,
+          edgeIndices: df.getTypedArray("edge_idx").data as Uint32Array,
+          distances: df.getTypedArray("distance_m").data as Float64Array,
+          snapXs: df.getTypedArray("snap_x").data as Float64Array,
+          snapYs: df.getTypedArray("snap_y").data as Float64Array,
+          fractions: df.getTypedArray("fraction").data as Float64Array,
+        };
+      },
+      { count: xs.length, crsMode: opts.crsMode ?? "geographic" },
     );
-    using df = DataFrame.fromHandle(checkHandle(h, "LineIndex.nearest"));
-    const idView = df.getStringView("line_id");
-    const lineIds: (string | null)[] = new Array(idView.length);
-    for (let i = 0; i < idView.length; i++) {
-      lineIds[i] = idView.get(i);
-    }
-    return {
-      lineIds,
-      edgeIndices: df.getTypedArray("edge_idx").data as Uint32Array,
-      distances: df.getTypedArray("distance_m").data as Float64Array,
-      snapXs: df.getTypedArray("snap_x").data as Float64Array,
-      snapYs: df.getTypedArray("snap_y").data as Float64Array,
-      fractions: df.getTypedArray("fraction").data as Float64Array,
-    };
   }
 
   /**

@@ -144,6 +144,77 @@ const { vertices, indices, featureOffsets } = polygons.triangulatePolygons("geom
 
 ---
 
+## 5. Spatial Proximity Indexes (`PointIndex`, `SpatialIndex.nearest`, `LineIndex`)
+
+All three proximity indexes use `rstar` R-Trees with CRS-aware distance kernels:
+- **`projected`**: Exact Euclidean AABB lower bounds and planar distance.
+- **`geographic`** (default): Mathematically conservative Haversine AABB lower bounds (`cos(max(|lat_min|, |lat_max|))` with antimeridian split-envelope wrapping across `±180°`) and exact spherical Haversine distance in meters.
+
+### Nearest-point & radius lookups (`PointIndex`)
+
+```ts
+import { DataFrame, PointIndex } from "@cosmkiwi/bun-polars";
+
+using stops = DataFrame.readParquet("stops.parquet");
+using ptIdx = PointIndex.fromCoords(stops, { idCol: "stop_id", xCol: "lon", yCol: "lat" });
+// Or from WKB: PointIndex.fromWkb(stops, { idCol: "stop_id", geomCol: "geom_wkb" })
+// Or mtime-cached from Parquet: PointIndex.fromParquetCached("stops.parquet", { ... })
+
+// Fast flat TypedArray batch query (null / NaN sentinels on no-match)
+const { ids, distances } = ptIdx.nearest(xs, ys, {
+  maxDistanceMeters: 1_000,
+  crsMode: "geographic",
+});
+
+// Many-to-many radius search
+const within = ptIdx.withinTolerance(xs, ys, 500, { crsMode: "geographic" });
+// { queryIndices: Uint32Array, targetIds: string[], distances: Float64Array }
+
+// Or append directly onto a DataFrame
+using enriched = ptIdx.matchNearest(df, "lon", "lat", {
+  targetCol: "nearest_stop",
+  distanceCol: "stop_dist_m",
+  maxDistanceMeters: 1_000,
+});
+```
+
+### Nearest-polygon lookup (`SpatialIndex.nearest`)
+
+Returns distance `0` for points inside a polygon, and exact distance to the nearest exterior or interior-hole edge otherwise:
+
+```ts
+const nearestZones = zoneIdx.nearest(xs, ys, {
+  maxDistanceMeters: 2_500,
+  crsMode: "geographic",
+});
+// Or DataFrame helper:
+using withNearest = zoneIdx.matchNearest(df, "lon", "lat", {
+  targetCol: "nearest_zone",
+  distanceCol: "zone_dist_m",
+});
+```
+
+### Linear snapping & decoupled network association (`LineIndex`)
+
+Indexes individual line segments for tight AABB pruning on curved roads, pipes, and rivers, returning exact snapped coordinates `(snapXs, snapYs)`, multipart linear-referencing `fractions` (`0.0..=1.0`), and original `edgeIndices` (`row_idx`) so demand points can be snapped to `NetworkGraph` edges without mutating the graph:
+
+```ts
+import { LineIndex } from "@cosmkiwi/bun-polars";
+
+using lineIdx = LineIndex.fromWkb(pipes, { idCol: "pipe_id", geomCol: "geom_wkb" });
+using snapped = lineIdx.matchNearest(meters, "lon", "lat", {
+  crsMode: "geographic",
+  maxDistanceMeters: 50,
+});
+
+// Aggregate snapped demand per edge_idx and feed directly into NetworkGraph.accumulateFlow()
+using edgeDemand = snapped.sql(
+  `SELECT edge_idx, SUM(demand) AS total_demand FROM self GROUP BY edge_idx ORDER BY edge_idx`,
+);
+```
+
+---
+
 ## Quick API Reference
 
 | Class / Method | Purpose |
@@ -153,7 +224,13 @@ const { vertices, indices, featureOffsets } = polygons.triangulatePolygons("geom
 | `SpatialIndex.clearCache()` | Dispose all cached `SpatialIndex` instances |
 | `idx.matchPoints(df, xCol, yCol, targetCol)` | Parallel point-in-polygon matching |
 | `idx.matchGeometries(df, geomCol, targetCol, strategy?)` | Match WKB geometries (`"point" \| "centroid" \| "midpoint"`) |
+| `idx.nearest(xs, ys, opts?)` / `idx.matchNearest(df, xCol, yCol, opts?)` | Nearest-polygon lookup with exact hole/edge distance |
+| `PointIndex.fromCoords` / `fromWkb` / `fromParquetCached` | R-Tree point proximity index (`nearest`, `withinTolerance`, `matchNearest`) |
+| `LineIndex.fromWkb` / `fromParquetCached` | Per-segment R-Tree line snapping (`nearest`, `withinTolerance`, `matchNearest` → `edge_idx`, `snap_x`, `snap_y`, `fraction`) |
+| `df.geometryBounds(geomCol)` | Parallel WKB bounding boxes → `{ minX, minY, maxX, maxY }` |
+| `df.simplify(geomCol, tol, opts?)` | Parallel RDP / Visvalingam-Whyatt WKB simplification |
+| `df.polygonCentroids(geomCol, opts?)` | Parallel area-weighted centroids or guaranteed interior points |
 | `df.geometryLength(geomCol, targetCol, { crsMode? })` | Parallel Haversine or Euclidean line length |
-| `df.allocateLineToPolygons(idx, opts)` | Non-destructive line-to-polygon allocation (`weights` / `clipped`) |
+| `df.allocateLineToPolygons(idx, opts)` | Non-destructive line-to-polygon allocation (`weights` / `clipped` / `dominant`) |
 | `df.clipToBounds(geomCol, [minX, minY, maxX, maxY], targetCol?)` | Clip WKB geometries to bounding box |
 | `df.triangulatePolygons(geomCol)` | Parallel `earcut` triangulation → `{ vertices, indices, featureOffsets }` |
