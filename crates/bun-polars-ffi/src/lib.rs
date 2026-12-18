@@ -950,6 +950,67 @@ pub unsafe extern "C" fn bp_spatial_index_query_wkb(
     })
 }
 
+/// Batch nearest-polygon lookup over flat `f64` coordinate slices, returning a `DataFrame`
+/// with `target_id` (Utf8, nullable) and `distance_m` (Float64, `NaN` on no-match).
+///
+/// # Safety
+/// `xs_ptr` and `ys_ptr` must be valid for `count` `f64` elements (when `count > 0`);
+/// `opts_ptr` must be valid for `opts_len` UTF-8 JSON bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_spatial_index_nearest_coords(
+    idx_handle: u64,
+    xs_ptr: *const f64,
+    ys_ptr: *const f64,
+    count: usize,
+    opts_ptr: *const u8,
+    opts_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| unsafe {
+        let req: spatial_bridge::PointNearestRequest = abi::read_json(opts_ptr, opts_len)?;
+        let xs = if count == 0 {
+            &[]
+        } else {
+            if xs_ptr.is_null() {
+                return Err("null xs pointer with non-zero count".to_string());
+            }
+            std::slice::from_raw_parts(xs_ptr, count)
+        };
+        let ys = if count == 0 {
+            &[]
+        } else {
+            if ys_ptr.is_null() {
+                return Err("null ys pointer with non-zero count".to_string());
+            }
+            std::slice::from_raw_parts(ys_ptr, count)
+        };
+        let out_df = registry::with_spatial_index(idx_handle, |idx| {
+            spatial_bridge::spatial_index_nearest_coords_df(idx, xs, ys, &req)
+        })?;
+        Ok(registry::insert(HandleEntry::DataFrame(out_df)))
+    })
+}
+
+/// Appends nearest-polygon ID and distance columns onto a `DataFrame`.
+///
+/// # Safety
+/// `opts_ptr` must be valid for `opts_len` UTF-8 JSON bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_spatial_index_match_nearest_df(
+    idx_handle: u64,
+    df_handle: u64,
+    opts_ptr: *const u8,
+    opts_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| unsafe {
+        let req: spatial_bridge::PointNearestRequest = abi::read_json(opts_ptr, opts_len)?;
+        let df = registry::clone_df(df_handle)?;
+        let out_df = registry::with_spatial_index(idx_handle, |idx| {
+            spatial_bridge::spatial_index_match_nearest_df(idx, &df, &req)
+        })?;
+        Ok(registry::insert(HandleEntry::DataFrame(out_df)))
+    })
+}
+
 /// Builds a `PointIndex` from `(idCol, xCol, yCol)` columns of a `DataFrame`.
 ///
 /// # Safety

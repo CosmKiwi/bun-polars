@@ -151,4 +151,96 @@ describe("Spatial engine: SpatialIndex and geometryLength", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("SpatialIndex.nearest() and matchNearest() handle interior holes, cutoffs, and geographic Haversine", () => {
+    const baseline = liveHandleCount();
+    {
+      using zones = DataFrame.fromColumns({
+        zone_id: ["P1", "P2"],
+        geom: [
+          wkbPolygon([
+            [
+              [0, 0],
+              [10, 0],
+              [10, 10],
+              [0, 10],
+              [0, 0],
+            ],
+            [
+              [3, 3],
+              [7, 3],
+              [7, 7],
+              [3, 7],
+              [3, 3],
+            ],
+          ]),
+          wkbPolygon([
+            [
+              [30, 0],
+              [40, 0],
+              [40, 10],
+              [30, 10],
+              [30, 0],
+            ],
+          ]),
+        ],
+      });
+
+      using idx = SpatialIndex.fromDataFrame(zones, { idCol: "zone_id", geomCol: "geom" });
+
+      // (1,1) inside P1 -> 0; (5,5) center of hole -> 2.0; (25,5) -> 5.0 to P2; (100,100) beyond cutoff
+      const res = idx.nearest(
+        new Float64Array([1, 5, 25, 100]),
+        new Float64Array([1, 5, 5, 100]),
+        { crsMode: "projected", maxDistanceMeters: 10 },
+      );
+      expect(res.ids).toEqual(["P1", "P1", "P2", null]);
+      expect(res.distances[0]).toBeCloseTo(0, 9);
+      expect(res.distances[1]).toBeCloseTo(2, 9);
+      expect(res.distances[2]).toBeCloseTo(5, 9);
+      expect(Number.isNaN(res.distances[3])).toBe(true);
+
+      using pts = DataFrame.fromColumns({
+        x: new Float64Array([1, 25]),
+        y: new Float64Array([1, 5]),
+      });
+      using matched = idx.matchNearest(pts, "x", "y", {
+        targetCol: "near_zone",
+        distanceCol: "dist",
+        crsMode: "projected",
+      });
+      const rows = matched.toRows();
+      expect(rows[0].near_zone).toBe("P1");
+      expect(rows[0].dist).toBeCloseTo(0, 9);
+      expect(rows[1].near_zone).toBe("P2");
+      expect(rows[1].dist).toBeCloseTo(5, 9);
+
+      // Geographic polygon around Wellington (~41°S)
+      using wgtn = DataFrame.fromColumns({
+        zone_id: ["WGTN"],
+        geom: [
+          wkbPolygon([
+            [
+              [174.7, -41.35],
+              [174.8, -41.35],
+              [174.8, -41.25],
+              [174.7, -41.25],
+              [174.7, -41.35],
+            ],
+          ]),
+        ],
+      });
+      using gidx = SpatialIndex.fromDataFrame(wgtn, { idCol: "zone_id", geomCol: "geom" });
+      const gres = gidx.nearest(
+        new Float64Array([174.75, 174.81]),
+        new Float64Array([-41.3, -41.3]),
+        { crsMode: "geographic", maxDistanceMeters: 2_000 },
+      );
+      expect(gres.ids).toEqual(["WGTN", "WGTN"]);
+      expect(gres.distances[0]).toBeCloseTo(0, 9);
+      expect(gres.distances[1]).toBeGreaterThan(750);
+      expect(gres.distances[1]).toBeLessThan(950);
+    }
+    expect(liveHandleCount()).toBe(baseline);
+  });
 });

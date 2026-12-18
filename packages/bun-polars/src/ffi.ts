@@ -303,6 +303,14 @@ const FFI_SYMBOLS = {
     ],
     returns: FFIType.u64,
   },
+  bp_spatial_index_nearest_coords: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_spatial_index_match_nearest_df: {
+    args: [FFIType.u64, FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
   bp_point_index_from_coords_df: {
     args: [
       FFIType.u64,

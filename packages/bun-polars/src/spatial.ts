@@ -1,10 +1,21 @@
-import { bufPtr, checkHandle, encodeUtf8, getNativeLib } from "./ffi.js";
+import { bufPtr, checkHandle, encodeJson, encodeUtf8, getNativeLib } from "./ffi.js";
 import { NativeHandle } from "./handle.js";
 import { ParquetIndexCache } from "./index-cache.js";
 import { DataFrame } from "./data-frame.js";
-import type { MatchStrategy, SpatialIndexOptions } from "./types.js";
+import type {
+  MatchStrategy,
+  PointMatchNearestOptions,
+  PointNearestOptions,
+  PointNearestResult,
+  SpatialIndexOptions,
+} from "./types.js";
 
 const parquetIndexCache = new ParquetIndexCache<SpatialIndex>();
+
+function f64SlicePtr(arr: Float64Array): ReturnType<typeof bufPtr> {
+  if (arr.byteLength === 0) return null;
+  return bufPtr(new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength));
+}
 
 /**
  * R-Tree spatial index backed by `cosmkiwi-spatial-core`.
@@ -91,5 +102,65 @@ export class SpatialIndex extends NativeHandle {
       BigInt(stratBytes.byteLength),
     );
     return DataFrame.fromHandle(checkHandle(h, "SpatialIndex.matchGeometries"));
+  }
+
+  /**
+   * Batch nearest-polygon lookup over flat `Float64Array` coordinate slices.
+   * Points inside a polygon return distance `0`; points inside an interior hole return the
+   * distance to the nearest hole edge (or another closer polygon). No-match rows return
+   * `null` in `ids[i]` and `NaN` in `distances[i]`.
+   */
+  nearest(xs: Float64Array, ys: Float64Array, opts: PointNearestOptions = {}): PointNearestResult {
+    if (xs.length !== ys.length) {
+      throw new Error(
+        `SpatialIndex.nearest: xs length (${xs.length}) != ys length (${ys.length})`,
+      );
+    }
+    const lib = getNativeLib();
+    const optsBytes = encodeJson({
+      maxDistanceMeters: opts.maxDistanceMeters,
+      crsMode: opts.crsMode ?? "geographic",
+    });
+    const h = lib.symbols.bp_spatial_index_nearest_coords(
+      this.handle,
+      f64SlicePtr(xs),
+      f64SlicePtr(ys),
+      xs.length,
+      bufPtr(optsBytes),
+      optsBytes.byteLength,
+    );
+    using df = DataFrame.fromHandle(checkHandle(h, "SpatialIndex.nearest"));
+    const idView = df.getStringView("target_id");
+    const ids: (string | null)[] = new Array(idView.length);
+    for (let i = 0; i < idView.length; i++) {
+      ids[i] = idView.get(i);
+    }
+    const distances = df.getTypedArray("distance_m").data as Float64Array;
+    return { ids, distances };
+  }
+
+  /** Appends nearest-polygon ID and distance columns onto a `DataFrame`. */
+  matchNearest(
+    df: DataFrame,
+    xCol: string,
+    yCol: string,
+    opts: PointMatchNearestOptions = {},
+  ): DataFrame {
+    const lib = getNativeLib();
+    const optsBytes = encodeJson({
+      xCol,
+      yCol,
+      targetCol: opts.targetCol ?? "nearest_id",
+      distanceCol: opts.distanceCol ?? "distance_m",
+      maxDistanceMeters: opts.maxDistanceMeters,
+      crsMode: opts.crsMode ?? "geographic",
+    });
+    const h = lib.symbols.bp_spatial_index_match_nearest_df(
+      this.handle,
+      df.rawHandle,
+      bufPtr(optsBytes),
+      optsBytes.byteLength,
+    );
+    return DataFrame.fromHandle(checkHandle(h, "SpatialIndex.matchNearest"));
   }
 }

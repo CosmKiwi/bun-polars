@@ -101,6 +101,31 @@ impl WasmSpatialIndex {
         let matched = self.inner.query_points(xs, ys, None).map_err(to_js_err)?;
         serde_json::to_string(&matched).map_err(|e| to_js_err(e.to_string()))
     }
+
+    /// Batch nearest-polygon lookup over flat `Float64Array` coordinate slices.
+    /// Returns JSON `{ ids: (string | null)[], distances: (number | null)[] }`.
+    #[wasm_bindgen(js_name = nearestJson)]
+    pub fn nearest_json(
+        &self,
+        xs: &[f64],
+        ys: &[f64],
+        max_distance_meters: Option<f64>,
+        crs_mode: Option<String>,
+    ) -> Result<String, JsValue> {
+        let crs = match crs_mode.as_deref() {
+            Some(c) => CrsMode::parse(c).map_err(to_js_err)?,
+            None => CrsMode::Geographic,
+        };
+        let res = self
+            .inner
+            .nearest_batch(xs, ys, None, max_distance_meters, crs)
+            .map_err(to_js_err)?;
+        serde_json::to_string(&WasmPointNearestJson {
+            ids: res.ids,
+            distances: res.distances,
+        })
+        .map_err(|e| to_js_err(e.to_string()))
+    }
 }
 
 // ---------------------------------------------------------------------------

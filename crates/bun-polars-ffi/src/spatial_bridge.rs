@@ -170,6 +170,62 @@ pub fn query_wkb_on_df(
     Ok(out)
 }
 
+pub fn spatial_index_nearest_coords_df(
+    index: &SpatialIndex,
+    xs: &[f64],
+    ys: &[f64],
+    req: &PointNearestRequest,
+) -> Result<DataFrame, String> {
+    let crs = match &req.crs_mode {
+        Some(c) => CrsMode::parse(c)?,
+        None => CrsMode::Geographic,
+    };
+    let res = index.nearest_batch(xs, ys, None, req.max_distance_meters, crs)?;
+    let dist_vals: Vec<f64> = res
+        .distances
+        .into_iter()
+        .map(|d| d.unwrap_or(f64::NAN))
+        .collect();
+    let cols: Vec<Column> = vec![
+        Series::new("target_id".into(), res.ids).into(),
+        Series::new("distance_m".into(), dist_vals).into(),
+    ];
+    DataFrame::new_infer_height(cols).map_err(|e| e.to_string())
+}
+
+pub fn spatial_index_match_nearest_df(
+    index: &SpatialIndex,
+    df: &DataFrame,
+    req: &PointNearestRequest,
+) -> Result<DataFrame, String> {
+    let x_col = req
+        .x_col
+        .as_deref()
+        .ok_or_else(|| "xCol is required for SpatialIndex.matchNearest".to_string())?;
+    let y_col = req
+        .y_col
+        .as_deref()
+        .ok_or_else(|| "yCol is required for SpatialIndex.matchNearest".to_string())?;
+    let target_col = req.target_col.as_deref().unwrap_or("nearest_id");
+    let distance_col = req.distance_col.as_deref().unwrap_or("distance_m");
+    let crs = match &req.crs_mode {
+        Some(c) => CrsMode::parse(c)?,
+        None => CrsMode::Geographic,
+    };
+
+    let (xs, x_val) = extract_f64_vec(df, x_col)?;
+    let (ys, y_val) = extract_f64_vec(df, y_col)?;
+    let validity = combine_validity(x_val, y_val);
+
+    let res = index.nearest_batch(&xs, &ys, validity.as_deref(), req.max_distance_meters, crs)?;
+    let mut out = df.clone();
+    out.with_column(Series::new(target_col.into(), res.ids).into())
+        .map_err(|e| e.to_string())?;
+    out.with_column(Series::new(distance_col.into(), res.distances).into())
+        .map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
 // ---------------------------------------------------------------------------
 // Length, Allocation, Bounds Clipping & Triangulation
 // ---------------------------------------------------------------------------

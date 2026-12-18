@@ -1,12 +1,20 @@
 //! R-Tree spatial index (`rstar`) with per-polygon component leaves for fast point-in-polygon
 //! lookups and line-to-polygon clipping.
 
+use std::cmp::Ordering;
+use std::collections::BinaryHeap;
 use std::ops::ControlFlow;
 
-use geo::{BoundingRect, Centroid, Contains, Geometry, LineString, MultiPolygon, Point, Polygon};
-use rstar::{AABB, RTree, RTreeObject};
+use geo::{
+    BoundingRect, Centroid, Closest, Contains, Distance, Euclidean, Geometry, Haversine,
+    HaversineClosestPoint, LineString, MultiPolygon, Point, Polygon,
+};
+use rstar::{AABB, RTree, RTreeNode, RTreeObject};
 
+use crate::length::CrsMode;
 use crate::par;
+use crate::point_index::NearestPointsResult;
+use crate::proximity::{aabb_distance_lower_bound, cmp_nearest_candidate};
 use crate::wkb_io::parse_wkb;
 
 /// Representative point strategy when matching non-point geometries against polygons.
@@ -52,6 +60,65 @@ impl RTreeObject for IndexLeaf {
 pub(crate) struct IndexedPolygon {
     pub id: String,
     pub poly: MultiPolygon<f64>,
+}
+
+struct PolyHeapItem<'a> {
+    lower_bound: f64,
+    node: &'a RTreeNode<IndexLeaf>,
+}
+
+impl PartialEq for PolyHeapItem<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.lower_bound.to_bits() == other.lower_bound.to_bits()
+    }
+}
+
+impl Eq for PolyHeapItem<'_> {}
+
+impl PartialOrd for PolyHeapItem<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for PolyHeapItem<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other.lower_bound.total_cmp(&self.lower_bound)
+    }
+}
+
+/// Exact distance from `pt` to a single `Polygon` component (returns `0.0` if inside or on boundary;
+/// for points inside an interior hole, returns the distance to the nearest hole boundary segment).
+fn point_to_polygon_distance(pt: Point<f64>, poly: &Polygon<f64>, crs: CrsMode) -> f64 {
+    if poly.contains(&pt) {
+        return 0.0;
+    }
+    match crs {
+        CrsMode::Projected => Euclidean.distance(&pt, poly),
+        CrsMode::Geographic => {
+            let mut min_dist = f64::INFINITY;
+            let rings = std::iter::once(poly.exterior()).chain(poly.interiors().iter());
+            for ring in rings {
+                for line in ring.lines() {
+                    let d = match line.haversine_closest_point(&pt) {
+                        Closest::Intersection(p) | Closest::SinglePoint(p) => {
+                            Haversine.distance(pt, p)
+                        }
+                        Closest::Indeterminate => Haversine
+                            .distance(pt, line.start_point())
+                            .min(Haversine.distance(pt, line.end_point())),
+                    };
+                    if d < min_dist {
+                        min_dist = d;
+                        if min_dist == 0.0 {
+                            return 0.0;
+                        }
+                    }
+                }
+            }
+            min_dist
+        }
+    }
 }
 
 /// Cached R-Tree polygon index with per-component-polygon leaves for tight AABB pruning
@@ -253,6 +320,132 @@ impl SpatialIndex {
         });
         results.into_iter().collect()
     }
+
+    /// Finds the nearest polygon to `(qx, qy)` using best-first R-Tree branch-and-bound with
+    /// CRS-specific conservative AABB lower bounds and exact polygon distance verification.
+    ///
+    /// Points inside a polygon return distance `0.0`. Points inside an interior hole return
+    /// the distance to the nearest hole ring edge (or another polygon if closer).
+    pub fn nearest_one(
+        &self,
+        qx: f64,
+        qy: f64,
+        max_distance_meters: Option<f64>,
+        crs: CrsMode,
+    ) -> Option<(&str, f64)> {
+        if self.polygons.is_empty() || !qx.is_finite() || !qy.is_finite() {
+            return None;
+        }
+        if let Some(max_d) = max_distance_meters
+            && (!max_d.is_finite() || max_d < 0.0)
+        {
+            return None;
+        }
+
+        let pt = Point::new(qx, qy);
+        let max_cap = max_distance_meters.unwrap_or(f64::INFINITY);
+
+        let mut heap: BinaryHeap<PolyHeapItem<'_>> = BinaryHeap::new();
+        for child in self.tree.root().children() {
+            let lb = aabb_distance_lower_bound(qx, qy, &child.envelope(), crs);
+            if lb <= max_cap {
+                heap.push(PolyHeapItem {
+                    lower_bound: lb,
+                    node: child,
+                });
+            }
+        }
+
+        let mut best: Option<(f64, usize)> = None;
+        while let Some(PolyHeapItem { lower_bound, node }) = heap.pop() {
+            let cutoff = best.map_or(max_cap, |(best_d, _)| best_d.min(max_cap));
+            if lower_bound > cutoff {
+                break;
+            }
+            match node {
+                RTreeNode::Leaf(leaf) => {
+                    let entry = &self.polygons[leaf.idx];
+                    let part = &entry.poly.0[leaf.part_idx];
+                    let dist = point_to_polygon_distance(pt, part, crs);
+                    if dist <= max_cap {
+                        let is_better = match best {
+                            None => true,
+                            Some((best_d, best_idx)) => {
+                                cmp_nearest_candidate(
+                                    dist,
+                                    &entry.id,
+                                    leaf.idx,
+                                    best_d,
+                                    &self.polygons[best_idx].id,
+                                    best_idx,
+                                ) == Ordering::Less
+                            }
+                        };
+                        if is_better {
+                            best = Some((dist, leaf.idx));
+                        }
+                    }
+                }
+                RTreeNode::Parent(parent) => {
+                    for child in parent.children() {
+                        let lb = aabb_distance_lower_bound(qx, qy, &child.envelope(), crs);
+                        let cutoff = best.map_or(max_cap, |(best_d, _)| best_d.min(max_cap));
+                        if lb <= cutoff {
+                            heap.push(PolyHeapItem {
+                                lower_bound: lb,
+                                node: child,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        best.map(|(d, idx)| (self.polygons[idx].id.as_str(), d))
+    }
+
+    /// Parallel batch nearest-polygon lookup over `(xs, ys)`.
+    pub fn nearest_batch(
+        &self,
+        xs: &[f64],
+        ys: &[f64],
+        validity: Option<&[u8]>,
+        max_distance_meters: Option<f64>,
+        crs: CrsMode,
+    ) -> Result<NearestPointsResult, String> {
+        if xs.len() != ys.len() {
+            return Err(format!(
+                "x length ({}) != y length ({})",
+                xs.len(),
+                ys.len()
+            ));
+        }
+        if let Some(max_d) = max_distance_meters
+            && (!max_d.is_finite() || max_d < 0.0)
+        {
+            return Err(format!(
+                "maxDistanceMeters must be finite and >= 0 (got {max_d})"
+            ));
+        }
+
+        let pairs: Vec<(Option<String>, Option<f64>)> = par::map_indices(xs.len(), |i| {
+            if validity.is_some_and(|v| v[i] == 0) {
+                return (None, None);
+            }
+            match self.nearest_one(xs[i], ys[i], max_distance_meters, crs) {
+                Some((id, dist)) => (Some(id.to_string()), Some(dist)),
+                None => (None, None),
+            }
+        });
+
+        let mut ids = Vec::with_capacity(xs.len());
+        let mut distances = Vec::with_capacity(xs.len());
+        for (id, dist) in pairs {
+            ids.push(id);
+            distances.push(dist);
+        }
+        Ok(NearestPointsResult { ids, distances })
+    }
 }
 
 #[cfg(test)]
@@ -277,5 +470,77 @@ mod tests {
             .query_points(&[1.0, 5.0, 20.0], &[1.0, 5.0, 20.0], None)
             .unwrap();
         assert_eq!(matched, vec![Some("P1".to_string()), None, None]);
+    }
+
+    #[test]
+    fn nearest_polygon_handles_interior_holes_cutoffs_and_geographic() {
+        let poly_with_hole = polygon!(
+            exterior: [(x: 0.0, y: 0.0), (x: 10.0, y: 0.0), (x: 10.0, y: 10.0), (x: 0.0, y: 10.0), (x: 0.0, y: 0.0)],
+            interiors: [
+                [(x: 3.0, y: 3.0), (x: 7.0, y: 3.0), (x: 7.0, y: 7.0), (x: 3.0, y: 7.0), (x: 3.0, y: 3.0)]
+            ]
+        );
+        let far_poly = polygon!(
+            exterior: [(x: 30.0, y: 0.0), (x: 40.0, y: 0.0), (x: 40.0, y: 10.0), (x: 30.0, y: 10.0), (x: 30.0, y: 0.0)],
+            interiors: []
+        );
+        let w1 = encode_wkb(&Geometry::Polygon(poly_with_hole));
+        let w2 = encode_wkb(&Geometry::Polygon(far_poly));
+        let idx = SpatialIndex::from_wkb(
+            vec!["P1".into(), "P2".into()],
+            &[Some(w1.as_slice()), Some(w2.as_slice())],
+        )
+        .unwrap();
+
+        // (1, 1) inside P1 -> 0.0; (5, 5) center of 3..7 hole -> 2.0 to hole edge; (25, 5) -> 5.0 to P2
+        let res = idx
+            .nearest_batch(
+                &[1.0, 5.0, 25.0, 100.0],
+                &[1.0, 5.0, 5.0, 100.0],
+                None,
+                Some(10.0),
+                CrsMode::Projected,
+            )
+            .unwrap();
+        assert_eq!(
+            res.ids,
+            vec![
+                Some("P1".into()),
+                Some("P1".into()),
+                Some("P2".into()),
+                None
+            ]
+        );
+        assert!((res.distances[0].unwrap() - 0.0).abs() < 1e-9);
+        assert!((res.distances[1].unwrap() - 2.0).abs() < 1e-9);
+        assert!((res.distances[2].unwrap() - 5.0).abs() < 1e-9);
+        assert!(res.distances[3].is_none());
+
+        // Geographic polygon at Wellington (~41°S)
+        let wgtn = polygon!(
+            exterior: [
+                (x: 174.7, y: -41.35),
+                (x: 174.8, y: -41.35),
+                (x: 174.8, y: -41.25),
+                (x: 174.7, y: -41.25),
+                (x: 174.7, y: -41.35)
+            ],
+            interiors: []
+        );
+        let ww = encode_wkb(&Geometry::Polygon(wgtn));
+        let gidx = SpatialIndex::from_wkb(vec!["WGTN".into()], &[Some(ww.as_slice())]).unwrap();
+        // Inside -> 0m; 0.01° east of 174.8 at -41.3°S is ~836m
+        let gres = gidx
+            .nearest_batch(
+                &[174.75, 174.81],
+                &[-41.30, -41.30],
+                None,
+                Some(2_000.0),
+                CrsMode::Geographic,
+            )
+            .unwrap();
+        assert_eq!(gres.ids, vec![Some("WGTN".into()), Some("WGTN".into())]);
+        assert!((gres.distances[0].unwrap() - 0.0).abs() < 1e-9);
+        assert!(gres.distances[1].unwrap() > 750.0 && gres.distances[1].unwrap() < 950.0);
     }
 }
