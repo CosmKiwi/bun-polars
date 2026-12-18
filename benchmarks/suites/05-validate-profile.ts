@@ -51,7 +51,7 @@ export function runValidateProfileSuite(): BenchResult[] {
       "bun-polars (profile)",
       () => {
         const prof = df.profile({ topK: 10 });
-        return { rows: prof.metadata.rowCount, checksum: prof.columns.length };
+        return { rows: prof.metadata.totalRows, checksum: prof.columns.length };
       },
     ),
   );
