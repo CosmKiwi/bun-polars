@@ -102,21 +102,21 @@ _(TypeScript note: if your `tsconfig.json` defines a custom `"lib"` array, inclu
 ## Benchmarks (TPC-H SF1, WKB Spatial & Edge WASM)
 
 <!-- BENCHMARKS:START -->
-Measured on `linux-x64` (AMD Ryzen 7 5825U with Radeon Graphics, 16 threads, Bun `1.4.5`, `release` with `mimalloc`, 2 warmup + 10 timed runs, commit `c72fc0f`):
+Measured on `linux-x64` (AMD Ryzen 7 5825U with Radeon Graphics, 16 threads, Bun `1.4.5`, `release` with `mimalloc`, 2 warmup + 10 timed runs, commit `be05fb4`):
 
-- **Versions:** `@cosmkiwi/bun-polars@0.2.3` (Rust Polars `py-2.2.0`) · `@cosmkiwi/edge-spatial-wasm` `0.2.3` · `nodejs-polars` `0.26.2` · `python-polars` `2.2.0` · `duckdb` `2.0.1`
+- **Versions:** `@cosmkiwi/bun-polars@0.2.4` (Rust Polars `py-2.2.0`) · `@cosmkiwi/edge-spatial-wasm` `0.2.4` · `nodejs-polars` `0.26.2` · `python-polars` `2.2.0` · `duckdb` `2.0.1`
 
 | Benchmark | `@cosmkiwi/bun-polars` | `nodejs-polars` / JS | Python Polars | DuckDB |
 | :--- | ---: | ---: | ---: | ---: |
-| **Q1: Scan + Filter + Agg (6M lineitem)** | **22.8 ms** | 39.7 ms | 22.8 ms | 28.6 ms |
-| **Q2: High-Card GroupBy (200k keys)** | **131.5 ms** | 163.4 ms | 130.8 ms | 106.8 ms |
-| **Q3: 3-Way Join + GroupBy (TPC-H)** | **60.1 ms** · 476 MB isolated peak RSS | 168.7 ms | 150.8 ms · 465 MB isolated peak RSS | 71.1 ms · 399 MB isolated peak RSS |
-| **Q4: Filter → Zstd Parquet Sink (1.7M)** | **131.8 ms** · 431 MB isolated peak RSS | 320.5 ms | 126.1 ms | 181.9 ms |
-| **B1: Extract 1.5M `f64` + UTF-8 to JS** | **31.8 ms** · 171 MB isolated peak RSS | 187.1 ms (`toArray`) / 1651.5 ms (`toRecords`, 710 MB isolated peak RSS) | — | — |
-| **B2: Extract 250k `f64` + WKB Binary** | **12.3 ms** | Unsupported | — | — |
-| **S1: Point-in-Polygon (250k × 100)** | **14.2 ms** (`rstar`) · 86 MB isolated peak RSS | 49.9 ms (JS ray-cast) | — | 204.1 ms (`spatial`) |
-| **S2: Line-to-Polygon Clip (50k × 100)** | **35.8 ms** (`geo`) | — | — | — |
-| **S3: Network Trace + Flow + CSR (100k)** | **22.9 ms** (`CSR`) | 5.1 ms (JS BFS only) | — | — |
+| **Q1: Scan + Filter + Agg (6M lineitem)** | **23.2 ms** | 39.0 ms | 22.8 ms | 29.1 ms |
+| **Q2: High-Card GroupBy (200k keys)** | **134.6 ms** | 160.1 ms | 128.9 ms | 108.9 ms |
+| **Q3: 3-Way Join + GroupBy (TPC-H)** | **60.1 ms** · 464 MB isolated peak RSS | 169.9 ms | 155.4 ms · 477 MB isolated peak RSS | 68.9 ms · 402 MB isolated peak RSS |
+| **Q4: Filter → Zstd Parquet Sink (1.7M)** | **130.3 ms** · 437 MB isolated peak RSS | 321.2 ms | 123.0 ms | 172.4 ms |
+| **B1: Extract 1.5M `f64` + UTF-8 to JS** | **31.7 ms** · 182 MB isolated peak RSS | 190.9 ms (`toArray`) / 1531.6 ms (`toRecords`, 710 MB isolated peak RSS) | — | — |
+| **B2: Extract 250k `f64` + WKB Binary** | **13.1 ms** | Unsupported | — | — |
+| **S1: Point-in-Polygon (250k × 100)** | **14.2 ms** (`rstar`) · 86 MB isolated peak RSS | 49.1 ms (JS ray-cast) | — | 206.0 ms (`spatial`) |
+| **S2: Line-to-Polygon Clip (50k × 100)** | **36.1 ms** (`geo`) | — | — | — |
+| **S3: Network Trace + Flow + CSR (100k)** | **22.2 ms** (`CSR`) | 8.8 ms (JS BFS only) | — | — |
 
 _Note: Memory figures above are isolated per-process peak RSS (whole MB). `—` indicates no comparable benchmark was run for that engine. On `S3`, `JS BFS only` performs unweighted reachability whereas `bun-polars` builds the graph, traces via Dijkstra, accumulates flow, and serializes a 1.7 MB `.graph.bin` CSR buffer._
 
@@ -124,9 +124,9 @@ _Note: Memory figures above are isolated per-process peak RSS (whole MB). `—` 
 
 | WASM Benchmark | Median (ms) | p95 (ms) | Cold (ms) |
 | :--- | ---: | ---: | ---: |
-| **W1: CSR `.graph.bin` Deserialize (100k edges / 1.7 MB)** | **1.4** | 1.6 | 6.2 |
-| **W2: Network Trace (100k edges)** | **21.9** | 22.0 | 33.1 |
-| **W3: Point-in-Polygon (50k × 100 zones)** | **8.1** | 8.4 | 14.6 |
+| **W1: CSR `.graph.bin` Deserialize (100k edges / 1.7 MB)** | **1.6** | 1.7 | 6.2 |
+| **W2: Network Trace (100k edges)** | **21.7** | 22.9 | 35.0 |
+| **W3: Point-in-Polygon (50k × 100 zones)** | **8.3** | 8.5 | 12.8 |
 
 See [BENCHMARKS.md](https://github.com/CosmKiwi/bun-polars/blob/main/BENCHMARKS.md) for the full programmatically generated report (`median`, `mean`, `min`, `p95`, `max`, `cold`, `B3` dispatch microbenchmark, and isolated per-process Peak RSS breakdown), verified against [`benchmarks/results/latest.json`](./benchmarks/results/latest.json) via `bun run benchmarks:verify-report`.
 <!-- BENCHMARKS:END -->
