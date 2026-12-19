@@ -101,23 +101,23 @@ _(TypeScript note: if your `tsconfig.json` defines a custom `"lib"` array, inclu
 ## Benchmarks (TPC-H SF1, WKB Spatial & Edge WASM)
 
 <!-- BENCHMARKS:START -->
-Measured on `linux-x64` (AMD Ryzen 7 5825U with Radeon Graphics, 16 threads, Bun `1.4.5`, `release` with `mimalloc`, 2 warmup + 10 timed runs, commit `43335ff`):
+Measured on `linux-x64` (AMD Ryzen 7 5825U with Radeon Graphics, 16 threads, Bun `1.4.5`, `release` with `mimalloc`, 2 warmup + 10 timed runs, commit `0bd19e9`):
 
-- **Versions:** `@cosmkiwi/bun-polars@0.2.7` (Rust Polars `py-2.2.0`) · `@cosmkiwi/edge-spatial-wasm` `0.2.7` · `nodejs-polars` `0.26.2` · `python-polars` `2.2.0` · `duckdb` `2.0.1`
+- **Versions:** `@cosmkiwi/bun-polars@0.2.8` (Rust Polars `py-2.2.0`) · `@cosmkiwi/edge-spatial-wasm` `0.2.8` · `nodejs-polars` `0.26.2` · `python-polars` `2.2.0` · `duckdb` `2.0.1`
 
 | Benchmark | `@cosmkiwi/bun-polars` | `nodejs-polars` / JS | Python Polars | DuckDB |
 | :--- | ---: | ---: | ---: | ---: |
-| **Q1: Scan + Filter + Agg (6M lineitem)** | **23.3 ms** | 41.0 ms | 23.1 ms | 29.4 ms |
-| **Q2: High-Card GroupBy (200k keys)** | **138.8 ms** | 156.2 ms | 133.3 ms | 108.2 ms |
-| **Q3: 3-Way Join + GroupBy (TPC-H)** | **61.0 ms** · 463 MB isolated peak RSS | 168.5 ms | 148.6 ms · 463 MB isolated peak RSS | 69.9 ms · 398 MB isolated peak RSS |
-| **Q4: Filter → Zstd Parquet Sink (1.7M)** | **133.0 ms** · 450 MB isolated peak RSS | 329.3 ms | 126.5 ms | 189.0 ms |
-| **B1: Extract 1.5M `f64` + UTF-8 to JS** | **29.5 ms** · 172 MB isolated peak RSS | 211.3 ms (`toArray`) / 7419.9 ms (`toRecords`, 715 MB isolated peak RSS) | — | — |
-| **B2: Extract 250k `f64` + WKB Binary** | **11.3 ms** | Unsupported | — | — |
-| **S1: Point-in-Polygon (250k × 100)** | **13.8 ms** (`rstar`) · 89 MB isolated peak RSS | 49.3 ms (JS ray-cast) | — | 199.4 ms (`spatial`) |
-| **S2: Line-to-Polygon Clip (50k × 100)** | **36.9 ms** (`geo`) | — | — | — |
-| **S3: Network Trace + Flow + CSR (100k)** | **23.2 ms** (`CSR`) | 8.8 ms (JS BFS only) | — | — |
-| **S4: LineIndex Snap (50k × 50k lines)** | **218.0 ms** (`rstar`) | — | — | — |
-| **V1: Validate 6M lineitem (5 cols)** | **261.5 ms** | — | — | — |
+| **Q1: Scan + Filter + Agg (6M lineitem)** | **22.6 ms** | 39.5 ms | 22.5 ms | 29.5 ms |
+| **Q2: High-Card GroupBy (200k keys)** | **137.5 ms** | 156.5 ms | 134.5 ms | 108.3 ms |
+| **Q3: 3-Way Join + GroupBy (TPC-H)** | **59.6 ms** · 441 MB isolated peak RSS | 166.0 ms | 153.8 ms · 494 MB isolated peak RSS | 69.5 ms · 399 MB isolated peak RSS |
+| **Q4: Filter → Zstd Parquet Sink (1.7M)** | **130.3 ms** · 448 MB isolated peak RSS | 325.5 ms | 126.4 ms | 177.9 ms |
+| **B1: Extract 1.5M `f64` + UTF-8 to JS** | **31.1 ms** · 184 MB isolated peak RSS | 186.8 ms (`toArray`) / 5786.8 ms (`toRecords`, 712 MB isolated peak RSS) | — | — |
+| **B2: Extract 250k `f64` + WKB Binary** | **11.6 ms** | Unsupported | — | — |
+| **S1: Point-in-Polygon (250k × 100)** | **14.0 ms** (`rstar`) · 87 MB isolated peak RSS | 49.6 ms (JS ray-cast) | — | 198.7 ms (`spatial`) |
+| **S2: Line-to-Polygon Clip (50k × 100)** | **37.0 ms** (`geo`) | — | — | — |
+| **S3: Network Trace + Flow + CSR (100k)** | **22.6 ms** (`CSR`) | 9.0 ms (JS BFS only) | — | — |
+| **S4: LineIndex Snap (50k × 50k lines)** | **219.2 ms** (`rstar`) | — | — | — |
+| **V1: Validate 6M lineitem (5 cols)** | **262.2 ms** | — | — | — |
 
 _Note: Memory figures above are isolated per-process peak RSS (whole MB). `—` indicates no comparable benchmark was run for that engine. On `S3`, `JS BFS only` performs unweighted reachability whereas `bun-polars` builds the graph, traces via Dijkstra, accumulates flow, and serializes a 1.7 MB `.graph.bin` CSR buffer._
 
@@ -125,10 +125,10 @@ _Note: Memory figures above are isolated per-process peak RSS (whole MB). `—` 
 
 | WASM Benchmark | Median (ms) | p95 (ms) | Cold (ms) |
 | :--- | ---: | ---: | ---: |
-| **W1: CSR `.graph.bin` Deserialize (100k edges / 1.7 MB)** | **1.4** | 1.7 | 8.5 |
-| **W2: Network Trace (100k edges)** | **21.7** | 23.2 | 36.0 |
-| **W3: Point-in-Polygon (50k × 100 zones)** | **8.3** | 8.7 | 13.7 |
-| **W4: LineIndex Snap (10k × 10k lines)** | **88.5** | 89.0 | 98.5 |
+| **W1: CSR `.graph.bin` Deserialize (100k edges / 1.7 MB)** | **1.5** | 1.6 | 6.7 |
+| **W2: Network Trace (100k edges)** | **21.5** | 23.4 | 34.9 |
+| **W3: Point-in-Polygon (50k × 100 zones)** | **8.3** | 8.8 | 12.3 |
+| **W4: LineIndex Snap (10k × 10k lines)** | **88.4** | 90.1 | 99.1 |
 
 See [BENCHMARKS.md](https://github.com/CosmKiwi/bun-polars/blob/main/BENCHMARKS.md) for the full programmatically generated report (`median`, `mean`, `min`, `p95`, `max`, `cold`, `B3` dispatch microbenchmark, and isolated per-process Peak RSS breakdown), verified against [`benchmarks/results/latest.json`](./benchmarks/results/latest.json) via `bun run benchmarks:verify-report`.
 <!-- BENCHMARKS:END -->
