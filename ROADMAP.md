@@ -141,6 +141,16 @@ Added zero-GDAL regular-grid raster primitives across `cosmkiwi-spatial-core`, `
 
 ---
 
+## `0.2.8` — Zero-`HashMap` Grid Contours & `Float32Array` WASM Buffers (Shipped)
+
+Performance pass driven directly by 60 FPS Web Worker telemetry on real 0.25° synoptic weather grids:
+
+- **Zero-`HashMap` `contour_polygons_from_grid()` (`grid.rs`):** Replaced per-band SipHash `HashMap` edge/coordinate maps with reusable flat `Vec` + `sort_unstable` adjacent opposite-edge cancellation and binary-search ring stitching.
+- **Half-Size `Float32Array` WASM Vertex Transfer (`edge-spatial-wasm`):** Added `verticesF32` (`Float32Array`) getters to `GridIsolines` and `GridContourPolygons` (halving WASM→JS transfer size for Canvas2D/WebGL workers).
+- **Docs:** Documented the `@cosmkiwi/edge-spatial-wasm/web` subpath for Bun tests and manual-init Web Workers in `docs/edge-wasm.md`.
+
+---
+
 ## `0.3.x` — Distributed Execution, Cloud I/O & Extended Ecosystem (Priority 3)
 
 - **Cloud & Async Object-Store I/O (`s3://`, `gs://`, `az://`, `https://`):**
