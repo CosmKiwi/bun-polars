@@ -2,6 +2,12 @@ import { checkStatus, getNativeLib, readOwnedString } from "./ffi.js";
 
 export { Column } from "./column.js";
 export { DataFrame, type ColumnarValue } from "./data-frame.js";
+export {
+  contoursFromGrid,
+  isolinesFromGrid,
+  lerpGridFrames,
+  sampleGridBilinear,
+} from "./grid.js";
 export { NativeHandle } from "./handle.js";
 export { help } from "./help.js";
 export { LazyFrame } from "./lazy-frame.js";

@@ -372,6 +372,22 @@ export interface LineWithinToleranceResult {
   fractions: Float64Array;
 }
 
+/** Regular 2D grid specification (`grid[row * width + col]` at `(lonMin + col * dx, latMin + row * dy)`). */
+export interface GridSpec {
+  /** Number of grid columns (`>= 2`). */
+  width: number;
+  /** Number of grid rows (`>= 2`). */
+  height: number;
+  /** X / longitude coordinate of column `0`. */
+  lonMin: number;
+  /** Y / latitude coordinate of row `0`. */
+  latMin: number;
+  /** Column step size (non-zero). */
+  dx: number;
+  /** Row step size (non-zero; positive = south-to-north, negative = north-to-south). */
+  dy: number;
+}
+
 /** Uniform scalar value returned by `Column.get(index)`. */
 export type ColumnScalar =
   | number

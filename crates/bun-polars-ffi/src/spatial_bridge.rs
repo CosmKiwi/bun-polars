@@ -10,6 +10,10 @@ use cosmkiwi_spatial_core::clipping::{
 use cosmkiwi_spatial_core::geom_prep::{
     CentroidMode, SimplifyAlgorithm, geometry_bounds_wkb, polygon_centroids_wkb, simplify_wkb,
 };
+use cosmkiwi_spatial_core::grid::{
+    GridSpec, contour_polygons_from_grid, contour_polygons_to_wkb, isolines_from_grid,
+    isolines_to_wkb, lerp_grid_frames, sample_grid_bilinear_batch,
+};
 use cosmkiwi_spatial_core::length::{CrsMode, batch_geometry_length_wkb, coords_length};
 use cosmkiwi_spatial_core::line_index::LineIndex;
 use cosmkiwi_spatial_core::network::{
@@ -1082,6 +1086,84 @@ pub fn line_index_within_tolerance_df(
         Series::new("snap_x".into(), res.snap_xs).into(),
         Series::new("snap_y".into(), res.snap_ys).into(),
         Series::new("fraction".into(), res.fractions).into(),
+    ];
+    DataFrame::new_infer_height(cols).map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Regular-Grid Raster Primitives (Marching Squares & Interpolation)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GridSpecRequest {
+    pub width: usize,
+    pub height: usize,
+    pub lon_min: f64,
+    pub lat_min: f64,
+    pub dx: f64,
+    pub dy: f64,
+}
+
+impl From<&GridSpecRequest> for GridSpec {
+    fn from(r: &GridSpecRequest) -> Self {
+        Self {
+            width: r.width,
+            height: r.height,
+            lon_min: r.lon_min,
+            lat_min: r.lat_min,
+            dx: r.dx,
+            dy: r.dy,
+        }
+    }
+}
+
+pub fn grid_sample_bilinear_df(
+    grid: &[f32],
+    spec: &GridSpec,
+    xs: &[f64],
+    ys: &[f64],
+) -> Result<DataFrame, String> {
+    let vals = sample_grid_bilinear_batch(grid, spec, xs, ys)?;
+    let cols: Vec<Column> = vec![Series::new("value".into(), vals).into()];
+    DataFrame::new_infer_height(cols).map_err(|e| e.to_string())
+}
+
+pub fn grid_lerp_frames_df(frame_a: &[f32], frame_b: &[f32], t: f32) -> Result<DataFrame, String> {
+    let vals = lerp_grid_frames(frame_a, frame_b, t)?;
+    let cols: Vec<Column> = vec![Series::new("value".into(), vals).into()];
+    DataFrame::new_infer_height(cols).map_err(|e| e.to_string())
+}
+
+pub fn grid_isolines_df(
+    grid: &[f32],
+    spec: &GridSpec,
+    levels: &[f32],
+) -> Result<DataFrame, String> {
+    let res = isolines_from_grid(grid, spec, levels)?;
+    let wkbs = isolines_to_wkb(&res);
+    let wkb_slices: Vec<&[u8]> = wkbs.iter().map(Vec::as_slice).collect();
+    let cols: Vec<Column> = vec![
+        Series::new("level".into(), res.level_values).into(),
+        Series::new("geom_wkb".into(), wkb_slices).into(),
+    ];
+    DataFrame::new_infer_height(cols).map_err(|e| e.to_string())
+}
+
+pub fn grid_contours_df(
+    grid: &[f32],
+    spec: &GridSpec,
+    thresholds: &[f32],
+) -> Result<DataFrame, String> {
+    let res = contour_polygons_from_grid(grid, spec, thresholds)?;
+    let wkbs = contour_polygons_to_wkb(&res);
+    let band_idx: Vec<u32> = (0..res.band_min.len() as u32).collect();
+    let wkb_opts: Vec<Option<&[u8]>> = wkbs.iter().map(|opt| opt.as_deref()).collect();
+    let cols: Vec<Column> = vec![
+        Series::new("band_idx".into(), band_idx).into(),
+        Series::new("min_value".into(), res.band_min).into(),
+        Series::new("max_value".into(), res.band_max).into(),
+        Series::new("geom_wkb".into(), wkb_opts).into(),
     ];
     DataFrame::new_infer_height(cols).map_err(|e| e.to_string())
 }

@@ -1356,6 +1356,160 @@ pub unsafe extern "C" fn bp_line_index_within_tolerance_df(
     })
 }
 
+/// Batch bilinear sampling of a flat row-major `f32` grid over `(xs, ys)`.
+///
+/// # Safety
+/// Pointers must be valid for their respective element counts and byte lengths.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_grid_sample_bilinear(
+    grid_ptr: *const f32,
+    grid_len: usize,
+    spec_ptr: *const u8,
+    spec_len: usize,
+    xs_ptr: *const f64,
+    ys_ptr: *const f64,
+    count: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| unsafe {
+        let spec_req: spatial_bridge::GridSpecRequest = abi::read_json(spec_ptr, spec_len)?;
+        let spec = cosmkiwi_spatial_core::grid::GridSpec::from(&spec_req);
+        let grid = if grid_len == 0 {
+            &[]
+        } else {
+            if grid_ptr.is_null() {
+                return Err("null grid pointer".to_string());
+            }
+            std::slice::from_raw_parts(grid_ptr, grid_len)
+        };
+        let xs = if count == 0 {
+            &[]
+        } else {
+            if xs_ptr.is_null() {
+                return Err("null xs pointer".to_string());
+            }
+            std::slice::from_raw_parts(xs_ptr, count)
+        };
+        let ys = if count == 0 {
+            &[]
+        } else {
+            if ys_ptr.is_null() {
+                return Err("null ys pointer".to_string());
+            }
+            std::slice::from_raw_parts(ys_ptr, count)
+        };
+        let out_df = spatial_bridge::grid_sample_bilinear_df(grid, &spec, xs, ys)?;
+        Ok(registry::insert(HandleEntry::DataFrame(out_df)))
+    })
+}
+
+/// Linearly interpolates two equal-length `f32` grids (`a + (b - a) * t`).
+///
+/// # Safety
+/// `a_ptr` and `b_ptr` must be valid for `len` `f32` elements (when `len > 0`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_grid_lerp_frames(
+    a_ptr: *const f32,
+    b_ptr: *const f32,
+    len: usize,
+    t: f32,
+) -> u64 {
+    abi::ffi_try_handle(|| unsafe {
+        let a = if len == 0 {
+            &[]
+        } else {
+            if a_ptr.is_null() {
+                return Err("null frame_a pointer".to_string());
+            }
+            std::slice::from_raw_parts(a_ptr, len)
+        };
+        let b = if len == 0 {
+            &[]
+        } else {
+            if b_ptr.is_null() {
+                return Err("null frame_b pointer".to_string());
+            }
+            std::slice::from_raw_parts(b_ptr, len)
+        };
+        let out_df = spatial_bridge::grid_lerp_frames_df(a, b, t)?;
+        Ok(registry::insert(HandleEntry::DataFrame(out_df)))
+    })
+}
+
+/// Extracts stitched marching-squares isolines as a `DataFrame` (`level`, `geom_wkb`).
+///
+/// # Safety
+/// Pointers must be valid for their respective element counts and byte lengths.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_grid_isolines(
+    grid_ptr: *const f32,
+    grid_len: usize,
+    spec_ptr: *const u8,
+    spec_len: usize,
+    levels_ptr: *const f32,
+    levels_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| unsafe {
+        let spec_req: spatial_bridge::GridSpecRequest = abi::read_json(spec_ptr, spec_len)?;
+        let spec = cosmkiwi_spatial_core::grid::GridSpec::from(&spec_req);
+        let grid = if grid_len == 0 {
+            &[]
+        } else {
+            if grid_ptr.is_null() {
+                return Err("null grid pointer".to_string());
+            }
+            std::slice::from_raw_parts(grid_ptr, grid_len)
+        };
+        let levels = if levels_len == 0 {
+            &[]
+        } else {
+            if levels_ptr.is_null() {
+                return Err("null levels pointer".to_string());
+            }
+            std::slice::from_raw_parts(levels_ptr, levels_len)
+        };
+        let out_df = spatial_bridge::grid_isolines_df(grid, &spec, levels)?;
+        Ok(registry::insert(HandleEntry::DataFrame(out_df)))
+    })
+}
+
+/// Extracts watertight filled contour-band polygons as a `DataFrame`
+/// (`band_idx`, `min_value`, `max_value`, `geom_wkb`).
+///
+/// # Safety
+/// Pointers must be valid for their respective element counts and byte lengths.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_grid_contours(
+    grid_ptr: *const f32,
+    grid_len: usize,
+    spec_ptr: *const u8,
+    spec_len: usize,
+    thresholds_ptr: *const f32,
+    thresholds_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| unsafe {
+        let spec_req: spatial_bridge::GridSpecRequest = abi::read_json(spec_ptr, spec_len)?;
+        let spec = cosmkiwi_spatial_core::grid::GridSpec::from(&spec_req);
+        let grid = if grid_len == 0 {
+            &[]
+        } else {
+            if grid_ptr.is_null() {
+                return Err("null grid pointer".to_string());
+            }
+            std::slice::from_raw_parts(grid_ptr, grid_len)
+        };
+        let thresholds = if thresholds_len == 0 {
+            &[]
+        } else {
+            if thresholds_ptr.is_null() {
+                return Err("null thresholds pointer".to_string());
+            }
+            std::slice::from_raw_parts(thresholds_ptr, thresholds_len)
+        };
+        let out_df = spatial_bridge::grid_contours_df(grid, &spec, thresholds)?;
+        Ok(registry::insert(HandleEntry::DataFrame(out_df)))
+    })
+}
+
 /// Computes parallel Haversine or Euclidean lengths over a WKB geometry column.
 ///
 /// # Safety

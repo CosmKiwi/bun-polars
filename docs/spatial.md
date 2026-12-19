@@ -215,6 +215,42 @@ using edgeDemand = snapped.sql(
 
 ---
 
+## 6. Regular-Grid Raster Contours & Interpolation (`grid`)
+
+Pure-Rust marching squares and grid interpolation over flat row-major `Float32Array` grids (zero GDAL, identical math in native `bun:ffi` and `@cosmkiwi/edge-spatial-wasm`):
+
+```ts
+import {
+  contoursFromGrid,
+  isolinesFromGrid,
+  lerpGridFrames,
+  sampleGridBilinear,
+  type GridSpec,
+} from "@cosmkiwi/bun-polars";
+
+const spec: GridSpec = {
+  width: 161,
+  height: 97,
+  lonMin: 150.0,
+  latMin: -52.0,
+  dx: 0.25,
+  dy: 0.25,
+};
+
+// Bilinear sampling (antimeridian-aware, NaN-masked) & linear frame interpolation
+const values = sampleGridBilinear(gridA, spec, new Float64Array([174.77]), new Float64Array([-41.29]));
+const midFrame = lerpGridFrames(gridA, gridB, 0.5);
+
+// Stitched isolines -> DataFrame (level: Float32, geom_wkb: Binary)
+using iso = isolinesFromGrid(midFrame, spec, [996, 1000, 1004, 1008, 1012]);
+
+// Watertight filled contour bands -> DataFrame (band_idx, min_value, max_value, geom_wkb)
+// Compatible directly with SpatialIndex, df.simplify(), and df.triangulatePolygons()
+using bands = contoursFromGrid(midFrame, spec, [0.5, 2, 5, 10, 20, 50, Number.POSITIVE_INFINITY]);
+```
+
+---
+
 ## Quick API Reference
 
 | Class / Method | Purpose |
@@ -227,6 +263,8 @@ using edgeDemand = snapped.sql(
 | `idx.nearest(xs, ys, opts?)` / `idx.matchNearest(df, xCol, yCol, opts?)` | Nearest-polygon lookup with exact hole/edge distance |
 | `PointIndex.fromCoords` / `fromWkb` / `fromParquetCached` | R-Tree point proximity index (`nearest`, `withinTolerance`, `matchNearest`) |
 | `LineIndex.fromWkb` / `fromParquetCached` | Per-segment R-Tree line snapping (`nearest`, `withinTolerance`, `matchNearest` → `edge_idx`, `snap_x`, `snap_y`, `fraction`) |
+| `sampleGridBilinear` / `lerpGridFrames` | Antimeridian-safe bilinear grid sampling and frame interpolation (`Float32Array`) |
+| `isolinesFromGrid` / `contoursFromGrid` | Pure-Rust marching squares stitched isolines & watertight filled contour polygons (WKB `DataFrame`) |
 | `df.geometryBounds(geomCol)` | Parallel WKB bounding boxes → `{ minX, minY, maxX, maxY }` |
 | `df.simplify(geomCol, tol, opts?)` | Parallel RDP / Visvalingam-Whyatt WKB simplification |
 | `df.polygonCentroids(geomCol, opts?)` | Parallel area-weighted centroids or guaranteed interior points |

@@ -114,6 +114,45 @@ try {
 }
 ```
 
+### Regular-Grid Contours & Interpolation in WASM (Zero-JSON, 60 FPS)
+
+```ts
+import init, {
+  contourPolygonsFromGrid,
+  isolinesFromGrid,
+  lerpGridFrames,
+  sampleGridBilinear,
+} from "@cosmkiwi/edge-spatial-wasm";
+
+await init();
+
+// Interpolate two Float32Array frames smoothly in WASM linear memory
+const mid = lerpGridFrames(frameA, frameB, 0.5);
+
+// Bilinear point sample at a pinned coordinate (antimeridian-safe, NaN-masked)
+const val = sampleGridBilinear(mid, 161, 97, 150.0, -52.0, 0.25, 0.25, 174.77, -41.29);
+
+// Stitched marching-squares isolines (zero JSON; flat TypedArray getters)
+const iso = isolinesFromGrid(mid, 161, 97, 150.0, -52.0, 0.25, 0.25, new Float32Array([1000, 1004, 1008]));
+try {
+  const vertices: Float64Array = iso.vertices;
+  const lineOffsets: Uint32Array = iso.lineOffsets;
+  const levelValues: Float32Array = iso.levelValues;
+} finally {
+  iso.free();
+}
+
+// Watertight filled contour bands (zero JSON; flat ring buffers)
+const bands = contourPolygonsFromGrid(mid, 161, 97, 150.0, -52.0, 0.25, 0.25, new Float32Array([0.5, 2, 5, 10, Infinity]));
+try {
+  const vertices: Float64Array = bands.vertices;
+  const ringOffsets: Uint32Array = bands.ringOffsets;
+  const bandIndices: Uint32Array = bands.bandIndices;
+} finally {
+  bands.free();
+}
+```
+
 ---
 
 ## 3. Standalone WKB Clipping, Length & Triangulation
