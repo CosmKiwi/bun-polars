@@ -644,6 +644,12 @@ impl WasmGridIsolines {
         self.vertices.clone()
     }
 
+    /// Half-size `Float32Array` vertex view (~1 m precision at 180° lon) for fast Canvas2D/WebGL transfer.
+    #[wasm_bindgen(getter, js_name = verticesF32)]
+    pub fn vertices_f32(&self) -> Vec<f32> {
+        self.vertices.iter().map(|&v| v as f32).collect()
+    }
+
     #[wasm_bindgen(getter, js_name = lineOffsets)]
     pub fn line_offsets(&self) -> Vec<u32> {
         self.line_offsets.clone()
@@ -669,6 +675,12 @@ impl WasmGridContourPolygons {
     #[wasm_bindgen(getter)]
     pub fn vertices(&self) -> Vec<f64> {
         self.vertices.clone()
+    }
+
+    /// Half-size `Float32Array` vertex view (~1 m precision at 180° lon) for fast Canvas2D/WebGL transfer.
+    #[wasm_bindgen(getter, js_name = verticesF32)]
+    pub fn vertices_f32(&self) -> Vec<f32> {
+        self.vertices.iter().map(|&v| v as f32).collect()
     }
 
     #[wasm_bindgen(getter, js_name = ringOffsets)]

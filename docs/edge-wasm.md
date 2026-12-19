@@ -8,6 +8,8 @@ Use `@cosmkiwi/bun-polars` offline in Bun to run Polars SQL and build compact bi
 bun add @cosmkiwi/edge-spatial-wasm
 ```
 
+> **Subpath note (`bundler` vs `web`):** The default `"@cosmkiwi/edge-spatial-wasm"` entrypoint resolves to `./bundler/` (for Vite/esbuild/Cloudflare bundlers that instantiate `.wasm` automatically, without `initSync`). For **Bun tests**, **manual-init Web Workers**, or runtimes where you pass `ArrayBuffer`/`Uint8Array` bytes directly to `init()` / `initSync()`, import from **`"@cosmkiwi/edge-spatial-wasm/web"`**.
+
 ---
 
 ## 1. Interactive Network Tracing from `.graph.bin`
@@ -135,7 +137,7 @@ const val = sampleGridBilinear(mid, 161, 97, 150.0, -52.0, 0.25, 0.25, 174.77, -
 // Stitched marching-squares isolines (zero JSON; flat TypedArray getters)
 const iso = isolinesFromGrid(mid, 161, 97, 150.0, -52.0, 0.25, 0.25, new Float32Array([1000, 1004, 1008]));
 try {
-  const vertices: Float64Array = iso.vertices;
+  const vertices: Float32Array = iso.verticesF32; // or iso.vertices (Float64Array)
   const lineOffsets: Uint32Array = iso.lineOffsets;
   const levelValues: Float32Array = iso.levelValues;
 } finally {
@@ -145,7 +147,7 @@ try {
 // Watertight filled contour bands (zero JSON; flat ring buffers)
 const bands = contourPolygonsFromGrid(mid, 161, 97, 150.0, -52.0, 0.25, 0.25, new Float32Array([0.5, 2, 5, 10, Infinity]));
 try {
-  const vertices: Float64Array = bands.vertices;
+  const vertices: Float32Array = bands.verticesF32; // or bands.vertices (Float64Array)
   const ringOffsets: Uint32Array = bands.ringOffsets;
   const bandIndices: Uint32Array = bands.bandIndices;
 } finally {

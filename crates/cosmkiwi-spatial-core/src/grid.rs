@@ -478,19 +478,20 @@ pub fn isolines_to_wkb(res: &IsolinesResult) -> Vec<Vec<u8>> {
 
 /// Quantized vertex key in grid-index space (`1e-6` cell-unit resolution) for exact
 /// shared-edge cancellation between adjacent triangles and cells.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct QPt {
-    x: i64,
     y: i64,
+    x: i64,
 }
 
 const Q_SCALE: f64 = 1_000_000.0;
+const INV_Q_SCALE: f64 = 1.0 / Q_SCALE;
 
 #[inline]
 fn quantize(gx: f64, gy: f64) -> QPt {
     QPt {
-        x: (gx * Q_SCALE).round() as i64,
         y: (gy * Q_SCALE).round() as i64,
+        x: (gx * Q_SCALE).round() as i64,
     }
 }
 
@@ -565,6 +566,12 @@ pub fn contour_polygons_from_grid(
 
     let mut buf1: Vec<(f64, f64, f32)> = Vec::with_capacity(8);
     let mut buf2: Vec<(f64, f64, f32)> = Vec::with_capacity(8);
+    // Reusable zero-HashMap scratch buffers across bands:
+    // `(min_pt, max_pt, is_forward)` for O(E log E) sort-based opposite-edge cancellation.
+    let mut raw_edges: Vec<(QPt, QPt, bool)> = Vec::new();
+    let mut boundary_edges: Vec<(QPt, QPt)> = Vec::new();
+    let mut used: Vec<bool> = Vec::new();
+    let mut ring: Vec<QPt> = Vec::new();
 
     for b in 0..num_bands {
         let lo = thresholds[b];
@@ -572,10 +579,7 @@ pub fn contour_polygons_from_grid(
         band_min.push(lo);
         band_max.push(hi);
 
-        // Directed boundary half-edges: count(u -> v) - count(v -> u).
-        // Opposite interior edges cancel to 0, leaving only exact outer/hole boundary rings.
-        let mut edge_counts: HashMap<(QPt, QPt), i32> = HashMap::new();
-        let mut qpt_coords: HashMap<QPt, [f64; 2]> = HashMap::new();
+        raw_edges.clear();
 
         for r in 0..(h - 1) {
             let row0 = r * w;
@@ -647,72 +651,92 @@ pub fn contour_polygons_from_grid(
                         if qa == qb {
                             continue;
                         }
-                        qpt_coords
-                            .entry(qa)
-                            .or_insert_with(|| [spec.grid_x(a.0), spec.grid_y(a.1)]);
-                        qpt_coords
-                            .entry(qb)
-                            .or_insert_with(|| [spec.grid_x(next.0), spec.grid_y(next.1)]);
-
-                        if let Some(rev) = edge_counts.get_mut(&(qb, qa))
-                            && *rev > 0
-                        {
-                            *rev -= 1;
-                            if *rev == 0 {
-                                edge_counts.remove(&(qb, qa));
-                            }
+                        if qa < qb {
+                            raw_edges.push((qa, qb, true));
                         } else {
-                            *edge_counts.entry((qa, qb)).or_insert(0) += 1;
+                            raw_edges.push((qb, qa, false));
                         }
                     }
                 }
             }
         }
 
-        if edge_counts.is_empty() {
+        if raw_edges.is_empty() {
             continue;
         }
 
-        // Build adjacency map from start QPt -> Vec<end QPt> and stitch closed rings.
-        let mut next_map: HashMap<QPt, Vec<QPt>> = HashMap::with_capacity(edge_counts.len());
-        let mut start_keys: Vec<QPt> = Vec::with_capacity(edge_counts.len());
-        for (&(u, v), &cnt) in &edge_counts {
-            if cnt > 0 {
-                let list = next_map.entry(u).or_default();
-                for _ in 0..cnt {
-                    list.push(v);
+        // Cancel opposite interior half-edges in one contiguous sort + linear scan (zero HashMap).
+        raw_edges.sort_unstable_by_key(|&(u, v, _)| (u, v));
+        boundary_edges.clear();
+        let mut i = 0;
+        while i < raw_edges.len() {
+            let (u, v, _) = raw_edges[i];
+            let mut net: i32 = 0;
+            while i < raw_edges.len() && raw_edges[i].0 == u && raw_edges[i].1 == v {
+                if raw_edges[i].2 {
+                    net += 1;
+                } else {
+                    net -= 1;
                 }
-                start_keys.push(u);
+                i += 1;
+            }
+            if net > 0 {
+                for _ in 0..net {
+                    boundary_edges.push((u, v));
+                }
+            } else if net < 0 {
+                for _ in 0..(-net) {
+                    boundary_edges.push((v, u));
+                }
             }
         }
-        // Deterministic ring extraction order
-        start_keys.sort_unstable_by_key(|k| (k.y, k.x));
-        start_keys.dedup();
-        for list in next_map.values_mut() {
-            list.sort_unstable_by_key(|k| (k.y, k.x));
+
+        if boundary_edges.is_empty() {
+            continue;
         }
 
-        for start in start_keys {
-            while let Some(first_next) = next_map.get_mut(&start).and_then(Vec::pop) {
-                let mut ring: Vec<QPt> = vec![start, first_next];
-                let mut cur = first_next;
-                while cur != start {
-                    if let Some(nxt) = next_map.get_mut(&cur).and_then(Vec::pop) {
-                        ring.push(nxt);
-                        cur = nxt;
-                    } else {
+        // Sort directed boundary edges by (start, end) and stitch closed rings via binary search.
+        boundary_edges.sort_unstable();
+        used.clear();
+        used.resize(boundary_edges.len(), false);
+
+        for start_idx in 0..boundary_edges.len() {
+            if used[start_idx] {
+                continue;
+            }
+            used[start_idx] = true;
+            let (start, mut cur) = boundary_edges[start_idx];
+            ring.clear();
+            ring.push(start);
+            ring.push(cur);
+
+            while cur != start {
+                let mut pos = boundary_edges.partition_point(|&(u, _)| u < cur);
+                let mut found = None;
+                while pos < boundary_edges.len() && boundary_edges[pos].0 == cur {
+                    if !used[pos] {
+                        used[pos] = true;
+                        found = Some(boundary_edges[pos].1);
                         break;
                     }
+                    pos += 1;
                 }
-                if ring.len() >= 4 && *ring.last().unwrap() == start {
-                    for qp in &ring {
-                        let pt = qpt_coords[qp];
-                        vertices.push(pt[0]);
-                        vertices.push(pt[1]);
+                match found {
+                    Some(nxt) => {
+                        ring.push(nxt);
+                        cur = nxt;
                     }
-                    ring_offsets.push((vertices.len() / 2) as u32);
-                    band_indices.push(b as u32);
+                    None => break,
                 }
+            }
+
+            if ring.len() >= 4 && *ring.last().unwrap() == start {
+                for qp in &ring {
+                    vertices.push(spec.grid_x(qp.x as f64 * INV_Q_SCALE));
+                    vertices.push(spec.grid_y(qp.y as f64 * INV_Q_SCALE));
+                }
+                ring_offsets.push((vertices.len() / 2) as u32);
+                band_indices.push(b as u32);
             }
         }
     }

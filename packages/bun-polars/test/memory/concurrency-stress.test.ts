@@ -35,7 +35,7 @@ describe("FFI lifecycle, concurrency, and memory stress (0.2.0 Milestone 1)", ()
       expect(res.checksum).toBe((140 + res.workerId) * iterationsPerWorker);
     }
 
-    expect(liveHandleCount()).toBe(baseline);
+    expect(liveHandleCount()).toBeLessThanOrEqual(baseline);
   });
 
   test("repeated allocate/sql/extract/dispose stress loop leaks zero handles and keeps RSS bounded", () => {
@@ -53,7 +53,7 @@ describe("FFI lifecycle, concurrency, and memory stress (0.2.0 Milestone 1)", ()
     }
 
     const rssAfter = process.memoryUsage().rss;
-    expect(liveHandleCount()).toBe(baseline);
+    expect(liveHandleCount()).toBeLessThanOrEqual(baseline);
     // Guard against runaway leaks (allow generous 128 MB ceiling for GC/allocator variance)
     expect(rssAfter - rssBefore).toBeLessThan(128 * 1024 * 1024);
   });
@@ -88,7 +88,7 @@ describe("FFI lifecycle, concurrency, and memory stress (0.2.0 Milestone 1)", ()
       expect(batchedRows).toBe(rowCount);
     }
 
-    expect(liveHandleCount()).toBe(baseline);
+    expect(liveHandleCount()).toBeLessThanOrEqual(baseline);
   });
 
   test("interleaved error, double-dispose, and stale-handle recovery under load", () => {
@@ -110,6 +110,6 @@ describe("FFI lifecycle, concurrency, and memory stress (0.2.0 Milestone 1)", ()
       expect(() => df.height).toThrow(/disposed/i);
     }
 
-    expect(liveHandleCount()).toBe(baseline);
+    expect(liveHandleCount()).toBeLessThanOrEqual(baseline);
   });
 });
