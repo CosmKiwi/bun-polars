@@ -189,7 +189,7 @@ try {
   console.log(`\nInstalling @cosmkiwi/bun-polars@${resolvedVersion} and @cosmkiwi/edge-spatial-wasm@${resolvedVersion} in ${tmpDir}...`);
   runOrThrow(["bun", "init", "-y"], tmpDir);
   runOrThrow(
-    ["bun", "add", `@cosmkiwi/bun-polars@${resolvedVersion}`, `@cosmkiwi/edge-spatial-wasm@${resolvedVersion}`],
+    ["bun", "add", "--no-cache", `@cosmkiwi/bun-polars@${resolvedVersion}`, `@cosmkiwi/edge-spatial-wasm@${resolvedVersion}`],
     tmpDir,
   );
 
@@ -232,7 +232,7 @@ try {
     console.log(`\nStaged published native library -> ${dstLib}`);
 
     const benchDir = path.join(repoRoot, "benchmarks");
-    runOrThrow(["bun", "add", `@cosmkiwi/edge-spatial-wasm@${resolvedVersion}`], benchDir);
+    runOrThrow(["bun", "add", "--no-cache", `@cosmkiwi/edge-spatial-wasm@${resolvedVersion}`], benchDir);
     console.log(`Updated benchmarks/@cosmkiwi/edge-spatial-wasm -> ${resolvedVersion}`);
     console.log("Next: run `bun run test:ts && bun run benchmarks && bun run benchmarks:verify-report`");
   }
