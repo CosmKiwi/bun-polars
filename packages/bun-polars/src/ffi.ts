@@ -371,6 +371,30 @@ const FFI_SYMBOLS = {
     args: [FFIType.u64, FFIType.u64, FFIType.ptr, FFIType.u64],
     returns: FFIType.u64,
   },
+  bp_grid_sample_bilinear: {
+    args: [
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.ptr,
+      FFIType.u64,
+    ],
+    returns: FFIType.u64,
+  },
+  bp_grid_lerp_frames: {
+    args: [FFIType.ptr, FFIType.ptr, FFIType.u64, FFIType.f32],
+    returns: FFIType.u64,
+  },
+  bp_grid_isolines: {
+    args: [FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
+  bp_grid_contours: {
+    args: [FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
   bp_df_geometry_length: {
     args: [
       FFIType.u64,

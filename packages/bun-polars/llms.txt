@@ -1,4 +1,4 @@
-# @cosmkiwi/bun-polars (v0.2.6)
+# @cosmkiwi/bun-polars (v0.2.7)
 
 > Native Rust Polars 2.x SQL / LazyFrame, geospatial (rstar R-Tree, geo clipping, earcut triangulation), and network connectivity (native CSR + .graph.bin) engine for Bun (`bun:ffi`, Bun >= 1.2) and Edge/Browser runtimes (`@cosmkiwi/edge-spatial-wasm`, single-threaded `wasm32`).
 

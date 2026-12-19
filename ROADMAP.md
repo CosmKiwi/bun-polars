@@ -131,6 +131,16 @@ Completed the pure-Rust spatial proximity toolkit across native `bun:ffi` (`rayo
 
 ---
 
+## `0.2.7` — Pure-Rust Regular-Grid Contours & Interpolation (Shipped)
+
+Added zero-GDAL regular-grid raster primitives across `cosmkiwi-spatial-core`, `@cosmkiwi/edge-spatial-wasm` (`wasm32`, zero-JSON flat TypedArray returns), and `@cosmkiwi/bun-polars` (`bun:ffi`, WKB `DataFrame` output):
+
+- **Bilinear Sampling & Frame Interpolation (`grid.rs`):** `sampleGridBilinear()` (antimeridian `±360°` longitude normalization, `NaN` corner masking, parallel batch sampling) and `lerpGridFrames()` for smooth timeline scrubbing.
+- **Stitched Marching-Squares Isolines (`isolinesFromGrid`):** Asymptotic-decider saddle disambiguation, `NaN` cell masking, and exact `EdgeKey` topological polyline stitching emitting continuous chains and closed loops (`GridIsolines` in WASM; `DataFrame (level, geom_wkb)` in native).
+- **Watertight Filled Contour Bands (`contoursFromGrid` / `contourPolygonsFromGrid`):** 4-triangle cell splitting + directed half-edge cancellation supporting open-ended `±Infinity` thresholds and interior holes (`GridContourPolygons` in WASM; `DataFrame (band_idx, min_value, max_value, geom_wkb)` compatible with `SpatialIndex`, `simplify()`, and `triangulatePolygons()` in native).
+
+---
+
 ## `0.3.x` — Distributed Execution, Cloud I/O & Extended Ecosystem (Priority 3)
 
 - **Cloud & Async Object-Store I/O (`s3://`, `gs://`, `az://`, `https://`):**
@@ -139,7 +149,6 @@ Completed the pure-Rust spatial proximity toolkit across native `bun:ffi` (`rayo
   - Expose `slice` / row-group range options on `scanParquet()` to support horizontal sharding across Bun `Worker` threads or multi-node workers, exchanging partial aggregates via Arrow IPC (`toIpc()` / `readIpc()`).
 - **Extended Spatial & Graph Capabilities:**
   - GeoParquet metadata / CRS preservation, cloud-native static catalog interop (GeoParquet + STAC JSON + column docs from `df.profile()` & `geometryBounds()`), and polygon-to-polygon spatial joins / overlay operations.
-  - Pure-Rust raster/DEM contour polygonization (`contoursFromGrid` via marching squares, native + `wasm32`, zero GDAL) converting flat elevation grids into WKB contour/inundation polygons ready for `SpatialIndex`, `simplify()`, and `triangulatePolygons()`.
   - Local OpenStreetMap `.osm.pbf` reader (`readOsmPbf` / `scanOsmPbf` via pure-Rust `osmpbf`) producing Polars DataFrames of nodes and routable edges with WKB geometries that feed directly into `SpatialIndex` (`rstar`) and `NetworkGraph` (native CSR).
   - Tarjan's single-point-of-failure analysis (`bridges()` / `articulationPoints()`) directly over cached CSR adjacency (native + `wasm32`, zero extra dependencies) for identifying critical pipes, cables, and junctions.
   - Incremental graph mutation / dynamic edge-weight overlays without rebuilding the full CSR `.graph.bin`.

@@ -6,6 +6,7 @@
 
 pub mod clipping;
 pub mod geom_prep;
+pub mod grid;
 pub mod length;
 pub mod line_index;
 pub mod network;

@@ -8,6 +8,10 @@ use cosmkiwi_spatial_core::geom_prep::{
     CentroidMode, SimplifyAlgorithm, geometry_bounds_single_wkb, polygon_centroid_single_wkb,
     simplify_single_wkb,
 };
+use cosmkiwi_spatial_core::grid::{
+    GridSpec, contour_polygons_from_grid, isolines_from_grid, lerp_grid_frames,
+    sample_grid_bilinear, sample_grid_bilinear_batch,
+};
 use cosmkiwi_spatial_core::length::{CrsMode, batch_geometry_length_wkb};
 use cosmkiwi_spatial_core::line_index::LineIndex as CoreLineIndex;
 use cosmkiwi_spatial_core::network::{NetworkGraph, TraceDirection, TraceOpts};
@@ -620,6 +624,194 @@ pub fn polygon_centroid_wkb(wkb: &[u8], mode: Option<String>) -> Result<Option<V
     };
     let pt = polygon_centroid_single_wkb(wkb, m).map_err(to_js_err)?;
     Ok(pt.map(|p| p.to_vec()))
+}
+
+// ---------------------------------------------------------------------------
+// Regular-Grid Raster Primitives (Zero-JSON TypedArray returns for 60 FPS)
+// ---------------------------------------------------------------------------
+
+#[wasm_bindgen(js_name = GridIsolines)]
+pub struct WasmGridIsolines {
+    vertices: Vec<f64>,
+    line_offsets: Vec<u32>,
+    level_values: Vec<f32>,
+}
+
+#[wasm_bindgen(js_class = GridIsolines)]
+impl WasmGridIsolines {
+    #[wasm_bindgen(getter)]
+    pub fn vertices(&self) -> Vec<f64> {
+        self.vertices.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = lineOffsets)]
+    pub fn line_offsets(&self) -> Vec<u32> {
+        self.line_offsets.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = levelValues)]
+    pub fn level_values(&self) -> Vec<f32> {
+        self.level_values.clone()
+    }
+}
+
+#[wasm_bindgen(js_name = GridContourPolygons)]
+pub struct WasmGridContourPolygons {
+    vertices: Vec<f64>,
+    ring_offsets: Vec<u32>,
+    band_indices: Vec<u32>,
+    band_min: Vec<f32>,
+    band_max: Vec<f32>,
+}
+
+#[wasm_bindgen(js_class = GridContourPolygons)]
+impl WasmGridContourPolygons {
+    #[wasm_bindgen(getter)]
+    pub fn vertices(&self) -> Vec<f64> {
+        self.vertices.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = ringOffsets)]
+    pub fn ring_offsets(&self) -> Vec<u32> {
+        self.ring_offsets.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = bandIndices)]
+    pub fn band_indices(&self) -> Vec<u32> {
+        self.band_indices.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = bandMin)]
+    pub fn band_min(&self) -> Vec<f32> {
+        self.band_min.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = bandMax)]
+    pub fn band_max(&self) -> Vec<f32> {
+        self.band_max.clone()
+    }
+}
+
+/// Bilinearly samples a single `(x, y)` coordinate from a flat row-major `Float32Array` grid.
+/// Returns `NaN` for out-of-bounds coordinates or cells touching `NaN`.
+#[wasm_bindgen(js_name = sampleGridBilinear)]
+#[allow(clippy::too_many_arguments)]
+pub fn wasm_sample_grid_bilinear(
+    grid: &[f32],
+    width: usize,
+    height: usize,
+    lon_min: f64,
+    lat_min: f64,
+    dx: f64,
+    dy: f64,
+    x: f64,
+    y: f64,
+) -> Result<f32, JsValue> {
+    let spec = GridSpec {
+        width,
+        height,
+        lon_min,
+        lat_min,
+        dx,
+        dy,
+    };
+    spec.validate(grid.len()).map_err(to_js_err)?;
+    Ok(sample_grid_bilinear(grid, &spec, x, y))
+}
+
+/// Batch bilinear sampling over `(xs, ys)` returning a `Float32Array`.
+#[wasm_bindgen(js_name = sampleGridBilinearBatch)]
+#[allow(clippy::too_many_arguments)]
+pub fn wasm_sample_grid_bilinear_batch(
+    grid: &[f32],
+    width: usize,
+    height: usize,
+    lon_min: f64,
+    lat_min: f64,
+    dx: f64,
+    dy: f64,
+    xs: &[f64],
+    ys: &[f64],
+) -> Result<Vec<f32>, JsValue> {
+    let spec = GridSpec {
+        width,
+        height,
+        lon_min,
+        lat_min,
+        dx,
+        dy,
+    };
+    sample_grid_bilinear_batch(grid, &spec, xs, ys).map_err(to_js_err)
+}
+
+/// Linearly interpolates two equal-length `Float32Array` frames (`a + (b - a) * t`).
+#[wasm_bindgen(js_name = lerpGridFrames)]
+pub fn wasm_lerp_grid_frames(
+    frame_a: &[f32],
+    frame_b: &[f32],
+    t: f32,
+) -> Result<Vec<f32>, JsValue> {
+    lerp_grid_frames(frame_a, frame_b, t).map_err(to_js_err)
+}
+
+/// Extracts stitched marching-squares isoline polylines for `levels` as flat typed buffers.
+#[wasm_bindgen(js_name = isolinesFromGrid)]
+#[allow(clippy::too_many_arguments)]
+pub fn wasm_isolines_from_grid(
+    grid: &[f32],
+    width: usize,
+    height: usize,
+    lon_min: f64,
+    lat_min: f64,
+    dx: f64,
+    dy: f64,
+    levels: &[f32],
+) -> Result<WasmGridIsolines, JsValue> {
+    let spec = GridSpec {
+        width,
+        height,
+        lon_min,
+        lat_min,
+        dx,
+        dy,
+    };
+    let res = isolines_from_grid(grid, &spec, levels).map_err(to_js_err)?;
+    Ok(WasmGridIsolines {
+        vertices: res.vertices,
+        line_offsets: res.line_offsets,
+        level_values: res.level_values,
+    })
+}
+
+/// Extracts watertight filled contour-band rings between consecutive `thresholds` as flat typed buffers.
+#[wasm_bindgen(js_name = contourPolygonsFromGrid)]
+#[allow(clippy::too_many_arguments)]
+pub fn wasm_contour_polygons_from_grid(
+    grid: &[f32],
+    width: usize,
+    height: usize,
+    lon_min: f64,
+    lat_min: f64,
+    dx: f64,
+    dy: f64,
+    thresholds: &[f32],
+) -> Result<WasmGridContourPolygons, JsValue> {
+    let spec = GridSpec {
+        width,
+        height,
+        lon_min,
+        lat_min,
+        dx,
+        dy,
+    };
+    let res = contour_polygons_from_grid(grid, &spec, thresholds).map_err(to_js_err)?;
+    Ok(WasmGridContourPolygons {
+        vertices: res.vertices,
+        ring_offsets: res.ring_offsets,
+        band_indices: res.band_indices,
+        band_min: res.band_min,
+        band_max: res.band_max,
+    })
 }
 
 #[cfg(test)]
