@@ -1,6 +1,6 @@
 # Roadmap
 
-This document tracks shipped milestones (`0.1.x` → `0.2.5`) and planned work for `@cosmkiwi/bun-polars` and `@cosmkiwi/edge-spatial-wasm`. With `0.2.0`–`0.2.5` production hardening, exploratory/AI-native DX, profiling/contracts, streaming, and spatial geometry prep complete, the next milestone (`0.2.6`) focuses on **spatial proximity indexes (`PointIndex`, `SpatialIndex.nearest`, `LineIndex`)**.
+This document tracks shipped milestones (`0.1.x` → `0.2.8`) and planned work for `@cosmkiwi/bun-polars` and `@cosmkiwi/edge-spatial-wasm`. With `0.2.0`–`0.2.8` production hardening, exploratory/AI-native DX, profiling/contracts, streaming, spatial proximity indexes, and pure-Rust regular-grid contours complete, the next milestone (`0.3.x`) focuses on **cloud/sharded I/O, extended spatial/graph primitives, and Arrow interop**.
 
 ---
 
@@ -159,6 +159,8 @@ Performance pass driven directly by 60 FPS Web Worker telemetry on real 0.25° s
   - Expose `slice` / row-group range options on `scanParquet()` to support horizontal sharding across Bun `Worker` threads or multi-node workers, exchanging partial aggregates via Arrow IPC (`toIpc()` / `readIpc()`).
 - **Extended Spatial & Graph Capabilities:**
   - GeoParquet metadata / CRS preservation, cloud-native static catalog interop (GeoParquet + STAC JSON + column docs from `df.profile()` & `geometryBounds()`), and polygon-to-polygon spatial joins / overlay operations.
+  - Regular-grid-to-polygon zonal aggregation (`gridPolygonWeights(spec, polygonsWkb)`): pure-Rust exact cell-box clipping against polygon WKB (with automatic centroid/bilinear fallback for sub-cell polygons) emitting a reusable sparse `(polygon_idx, cell_idx, area_weight)` table for sub-millisecond zonal means/peaks/volumes across native Bun and `@cosmkiwi/edge-spatial-wasm`.
+  - GPU-ready `earcut` triangulation on `GridContourPolygons` (`@cosmkiwi/edge-spatial-wasm`): emit globally vertex-offset `triangleIndices: Uint32Array` + `bandIndexOffsets: Uint32Array` directly against `verticesF32` via `geo::TriangulateEarcut`, enabling WebGL2/WebGPU renderers to bind a single `ARRAY_BUFFER` + `ELEMENT_ARRAY_BUFFER` and draw every band in one `drawElements` call per band with zero re-packing.
   - Local OpenStreetMap `.osm.pbf` reader (`readOsmPbf` / `scanOsmPbf` via pure-Rust `osmpbf`) producing Polars DataFrames of nodes and routable edges with WKB geometries that feed directly into `SpatialIndex` (`rstar`) and `NetworkGraph` (native CSR).
   - Tarjan's single-point-of-failure analysis (`bridges()` / `articulationPoints()`) directly over cached CSR adjacency (native + `wasm32`, zero extra dependencies) for identifying critical pipes, cables, and junctions.
   - Incremental graph mutation / dynamic edge-weight overlays without rebuilding the full CSR `.graph.bin`.
