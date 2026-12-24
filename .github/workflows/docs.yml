@@ -59,6 +59,7 @@ jobs:
         run: |
           mkdir -p docs-site/rust
           cp -r target/doc/* docs-site/rust/
+          cp docs/google*.html docs-site/ 2>/dev/null || true
           touch docs-site/.nojekyll
 
       - uses: actions/configure-pages@v5
