@@ -80,6 +80,74 @@ pub fn geometry_bounds_wkb(wkbs: &[Option<&[u8]>]) -> Result<GeometryBoundsBatch
     })
 }
 
+fn geoparquet_geometry_type_name(geom: &Geometry<f64>) -> Option<&'static str> {
+    match geom {
+        Geometry::Point(_) => Some("Point"),
+        Geometry::LineString(_) => Some("LineString"),
+        Geometry::Polygon(_) => Some("Polygon"),
+        Geometry::MultiPoint(_) => Some("MultiPoint"),
+        Geometry::MultiLineString(_) => Some("MultiLineString"),
+        Geometry::MultiPolygon(_) => Some("MultiPolygon"),
+        Geometry::GeometryCollection(_) => Some("GeometryCollection"),
+        _ => None,
+    }
+}
+
+/// Single-pass parallel WKB scan computing the overall `[min_x, min_y, max_x, max_y]` bbox
+/// and sorted unique GeoParquet 1.1.0 `geometry_types` for a WKB column.
+pub fn wkb_column_geoparquet_summary(
+    wkbs: &[Option<&[u8]>],
+) -> Result<(Option<[f64; 4]>, Vec<String>), String> {
+    type RowSummary = (Option<[f64; 4]>, Option<&'static str>);
+    let per_row: Vec<Result<RowSummary, String>> = par::map_slice(wkbs, |opt| match opt {
+        Some(bytes) => {
+            let geom = parse_wkb(bytes)?;
+            let gtype = geoparquet_geometry_type_name(&geom);
+            let bbox = geom.bounding_rect().and_then(|rect| {
+                let min = rect.min();
+                let max = rect.max();
+                if min.x.is_finite() && min.y.is_finite() && max.x.is_finite() && max.y.is_finite()
+                {
+                    Some([min.x, min.y, max.x, max.y])
+                } else {
+                    None
+                }
+            });
+            Ok((bbox, gtype))
+        }
+        None => Ok((None, None)),
+    });
+
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    let mut has_bbox = false;
+    let mut types = std::collections::BTreeSet::<&'static str>::new();
+
+    for res in per_row {
+        let (bbox, gtype) = res?;
+        if let Some([x0, y0, x1, y1]) = bbox {
+            min_x = min_x.min(x0);
+            min_y = min_y.min(y0);
+            max_x = max_x.max(x1);
+            max_y = max_y.max(y1);
+            has_bbox = true;
+        }
+        if let Some(t) = gtype {
+            types.insert(t);
+        }
+    }
+
+    let overall_bbox = if has_bbox {
+        Some([min_x, min_y, max_x, max_y])
+    } else {
+        None
+    };
+    let geom_types = types.into_iter().map(str::to_string).collect();
+    Ok((overall_bbox, geom_types))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SimplifyAlgorithm {
     #[default]

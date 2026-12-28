@@ -247,6 +247,32 @@ using iso = isolinesFromGrid(midFrame, spec, [996, 1000, 1004, 1008, 1012]);
 // Watertight filled contour bands -> DataFrame (band_idx, min_value, max_value, geom_wkb)
 // Compatible directly with SpatialIndex, df.simplify(), and df.triangulatePolygons()
 using bands = contoursFromGrid(midFrame, spec, [0.5, 2, 5, 10, 20, 50, Number.POSITIVE_INFINITY]);
+
+// Exact cell-to-polygon area weights (cos(lat) geographic weighting, ±360° antimeridian wrap, sub-cell fallback)
+using weights = gridPolygonWeights(spec, catchmentsDf, {
+  geomCol: "geom",
+  crsMode: "geographic",
+});
+// Output columns: polygon_idx (UInt32), cell_idx (UInt32), area_weight (Float64, sums to 1.0 per polygon)
+```
+
+---
+
+## 7. GeoParquet 1.1.0 `geo` Metadata
+
+Opt-in GeoParquet 1.1.0 footer metadata on `df.writeParquet()` and `lf.sinkParquet()`, plus footer-only inspection via `readGeoParquetMeta()` (zero row-group reads):
+
+```ts
+import { DataFrame, readGeoParquetMeta } from "@cosmkiwi/bun-polars";
+
+// Auto-computes bbox and geometry_types in parallel over the WKB column when omitted
+df.writeParquet("catchments.geoparquet", {
+  compression: "zstd",
+  geo: { column: "geom" }, // omit crs for OGC:CRS84 default, pass PROJJSON object, or null for unknown CRS
+});
+
+const meta = readGeoParquetMeta("catchments.geoparquet");
+// { version: "1.1.0", primary_column: "geom", columns: { geom: { encoding: "WKB", geometry_types: [...], bbox: [...] } } }
 ```
 
 ---

@@ -1,12 +1,16 @@
-import { checkStatus, getNativeLib, readOwnedString } from "./ffi.js";
+import { bufPtr, checkStatus, encodeUtf8, getNativeLib, readOwnedString } from "./ffi.js";
+import { traceCall } from "./trace.js";
+import type { GeoParquetMetadata } from "./types.js";
 
 export { Column } from "./column.js";
 export { DataFrame, type ColumnarValue } from "./data-frame.js";
 export {
   contoursFromGrid,
+  gridPolygonWeights,
   isolinesFromGrid,
   lerpGridFrames,
   sampleGridBilinear,
+  type GridPolygonWeightsOptions,
 } from "./grid.js";
 export { NativeHandle } from "./handle.js";
 export { help } from "./help.js";
@@ -40,4 +44,26 @@ export function liveHandleCount(): number {
 export function smokeTest(): void {
   const status = getNativeLib().symbols.bp_smoke_test();
   checkStatus(status, "bp_smoke_test");
+}
+
+/**
+ * Reads only the Parquet file footer and returns parsed GeoParquet 1.1.0 `"geo"` metadata
+ * (or `null` if the file is a plain Parquet without `"geo"` key-value metadata).
+ * Performs zero row-group reads.
+ */
+export function readGeoParquetMeta(path: string): GeoParquetMetadata | null {
+  return traceCall("execution", "readGeoParquetMeta", () => {
+    const lib = getNativeLib();
+    const pathBytes = encodeUtf8(path);
+    const raw = readOwnedString((outPtr, outLen) =>
+      lib.symbols.bp_read_geoparquet_meta(
+        bufPtr(pathBytes),
+        pathBytes.byteLength,
+        outPtr,
+        outLen,
+      ),
+    );
+    if (!raw) return null;
+    return JSON.parse(raw) as GeoParquetMetadata;
+  });
 }

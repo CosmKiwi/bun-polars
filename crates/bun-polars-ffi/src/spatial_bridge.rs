@@ -11,8 +11,8 @@ use cosmkiwi_spatial_core::geom_prep::{
     CentroidMode, SimplifyAlgorithm, geometry_bounds_wkb, polygon_centroids_wkb, simplify_wkb,
 };
 use cosmkiwi_spatial_core::grid::{
-    GridSpec, contour_polygons_from_grid, contour_polygons_to_wkb, isolines_from_grid,
-    isolines_to_wkb, lerp_grid_frames, sample_grid_bilinear_batch,
+    GridSpec, contour_polygons_from_grid, contour_polygons_to_wkb, grid_polygon_weights,
+    isolines_from_grid, isolines_to_wkb, lerp_grid_frames, sample_grid_bilinear_batch,
 };
 use cosmkiwi_spatial_core::length::{CrsMode, batch_geometry_length_wkb, coords_length};
 use cosmkiwi_spatial_core::line_index::LineIndex;
@@ -1164,6 +1164,38 @@ pub fn grid_contours_df(
         Series::new("min_value".into(), res.band_min).into(),
         Series::new("max_value".into(), res.band_max).into(),
         Series::new("geom_wkb".into(), wkb_opts).into(),
+    ];
+    DataFrame::new_infer_height(cols).map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GridPolygonWeightsRequest {
+    pub spec: GridSpecRequest,
+    pub geom_col: String,
+    pub crs_mode: Option<String>,
+}
+
+pub fn grid_polygon_weights_df(
+    df: &DataFrame,
+    req: &GridPolygonWeightsRequest,
+) -> Result<DataFrame, String> {
+    let crs = match &req.crs_mode {
+        Some(c) => CrsMode::parse(c)?,
+        None => CrsMode::Geographic,
+    };
+    let geom_series = df
+        .column(&req.geom_col)
+        .map_err(|e| e.to_string())?
+        .as_materialized_series()
+        .rechunk();
+    let wkbs = extract_wkb_slices(&geom_series)?;
+    let spec = GridSpec::from(&req.spec);
+    let res = grid_polygon_weights(&spec, &wkbs, crs)?;
+    let cols: Vec<Column> = vec![
+        Series::new("polygon_idx".into(), res.polygon_indices).into(),
+        Series::new("cell_idx".into(), res.cell_indices).into(),
+        Series::new("area_weight".into(), res.area_weights).into(),
     ];
     DataFrame::new_infer_height(cols).map_err(|e| e.to_string())
 }

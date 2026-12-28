@@ -99,7 +99,7 @@ Most tabular transforms compile to SQL executed against Polars' `SQLContext` (lo
 
 | Category | Methods / Operations | Notes |
 | :--- | :--- | :--- |
-| **I/O & Construction** | `scanParquet(pathOrPaths)`, `readParquet(path, { nRows, columns })`, `scanCsv(path, opts)`, `readCsv(path, opts)`, `readNdjson(bytes)`, `readIpc(bytes)`, `writeIpc()`, `fromColumns(record)`, `writeParquet(path, { compression })`, `sinkParquet(path, { compression })` | `scanParquet` accepts a single path, glob, URL (HTTP Range reads via Polars `cloud`), or `string[]` list of paths and returns `LazyFrame`; `read*` returns eager `DataFrame`. |
+| **I/O & Construction** | `LazyFrame.scanParquet(pathOrPaths)`, `DataFrame.readParquet(path, { nRows, columns })`, `LazyFrame.scanCsv(path, opts)`, `DataFrame.readCsv(path, opts)`, `LazyFrame.scanNdjson(path)`, `DataFrame.readNdjson(bytes)`, `DataFrame.readIpc(bytes)`, `df.writeIpc()`, `DataFrame.fromColumns(record)`, `df.writeParquet(path, opts)`, `lf.sinkParquet(path, opts)`, `lf.sinkCsv(path, opts)`, `lf.sinkNdjson(path)` | `LazyFrame.scanParquet()` accepts a single path, glob, or `string[]` list of paths and returns a lazy `LazyFrame` (canonical out-of-core entry point); `DataFrame.readParquet()` returns an eager `DataFrame`. |
 | **Execution & Planning** | `lf.collect({ engine?: "auto" \| "streaming" \| "in-memory" })`, `lf.explain(optimized?)` | Polars 2.x runs on the streaming engine (with spill-to-disk) by default; `explain()` returns the logical query plan for inspecting pushdowns. |
 | **Combining** | `DataFrame.concat(dfs, { how: "vertical" \| "diagonal" })`, `LazyFrame.concat(frames, opts)` | Native Polars vertical and diagonal schema-aligning concat. |
 | **Metadata** | `columns: string[]`, `height: number`, `schema: Record<string, DType>` | Safely reports `Binary` (WKB) and `List(Float64)` columns without throwing. |
@@ -164,8 +164,9 @@ Rather than embedding application-specific binary file formats inside Rust, `@co
   * Calls `.rechunk()` in Rust and copies numeric/boolean Arrow buffers (`UInt8`..`UInt64`, `Int8`..`Int64`, `Float32`, `Float64`, `Boolean`) directly into JS `TypedArray`s in a single `memcpy`. Returns `{ dtype, data, validity? }` (dense `1`/`0` `Uint8Array` validity mask when nulls are present and `fillNull` is omitted).
 * **Packed Binary / UTF-8 Views (`col.toBinaryBuffers()`):**
   * Calls `.rechunk()` and normalizes Polars' internal Arrow `Utf8View` / `BinaryView` / chunked buffers into contiguous `{ offsets, data, validity?, isUtf8 }` (`Uint32Array` offsets, auto-upgrading to `BigUint64Array` if payload > 4 GB).
-* **Batched Arrow Streaming (`df.iterBatches(batchSize)`):**
-  * Yields sliced `DataFrame` handles with automatic disposal on each iteration, bounding per-batch JS materialization when iterating an eager `DataFrame` (for full-pipeline bounded memory without materializing the entire table, use lazy `scanParquet()` → `sinkParquet()`).
+* **Batched Arrow Streaming (`LazyFrame.iterBatches(opts)` & `DataFrame.iterBatches(batchSize)`):**
+  * `LazyFrame.iterBatches(opts)` executes out-of-core via Polars `sink_batches` backed by a `BatchStream` handle (`parking_lot::Mutex<BatchStream>` on a bounded `sync_channel(1)` for backpressure, with immediate producer cancellation on `break`, exception, or handle disposal).
+  * `DataFrame.iterBatches(batchSize)` yields sliced `DataFrame` handles with automatic disposal on each iteration, acquiring the per-`DataFrame` `parking_lot::RwLock` only during each slice and dropping the global `SlotMap` lock immediately after `Arc::clone`.
 * **Generic Tile & Polygon Render Prep (`cosmkiwi-spatial-core`):**
   * `df.triangulatePolygons(geomCol)` — Parallel `geo` (`earcut`) triangulation across WKB polygons returning flat `{ vertices: Float64Array, indices: Uint32Array, featureOffsets: Uint32Array }`.
   * `df.clipToBounds(geomCol, bounds, targetCol?)` — Clips geometries against `[minX, minY, maxX, maxY]` bounding boxes in Rust (`geo::BooleanOps::clip` / `intersection`).

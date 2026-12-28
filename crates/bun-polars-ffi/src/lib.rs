@@ -1848,6 +1848,48 @@ pub unsafe extern "C" fn bp_network_from_csr(bytes_ptr: *const u8, bytes_len: us
     })
 }
 
+/// Reads only the Parquet file footer and returns the GeoParquet `"geo"` JSON string
+/// (or empty bytes if the file has no `"geo"` metadata). Zero row-group reads.
+///
+/// # Safety
+/// `path_ptr` must be valid for `path_len` UTF-8 bytes; `out_ptr` and `out_len` must be valid writable pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_read_geoparquet_meta(
+    path_ptr: *const u8,
+    path_len: usize,
+    out_ptr: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    abi::ffi_try(|| unsafe {
+        let path = abi::read_str(path_ptr, path_len)?;
+        let bytes = match polars_compat::read_geoparquet_meta(path)? {
+            Some(json) => json.into_bytes(),
+            None => Vec::new(),
+        };
+        abi::write_owned_bytes(bytes, out_ptr, out_len)
+    })
+}
+
+/// Computes exact normalized cell-to-polygon area weights (`polygon_idx`, `cell_idx`, `area_weight`)
+/// for a WKB polygon column against a regular `GridSpec`.
+///
+/// # Safety
+/// `opts_ptr` must be valid for `opts_len` UTF-8 JSON bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_grid_polygon_weights(
+    df_handle: u64,
+    opts_ptr: *const u8,
+    opts_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| unsafe {
+        let req: spatial_bridge::GridPolygonWeightsRequest = abi::read_json(opts_ptr, opts_len)?;
+        let out_df = registry::with_df(df_handle, |df| {
+            spatial_bridge::grid_polygon_weights_df(df, &req)
+        })?;
+        Ok(registry::insert(HandleEntry::DataFrame(out_df)))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

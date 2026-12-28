@@ -1,6 +1,7 @@
 import { DataFrame } from "./data-frame.js";
 import { bufPtr, checkHandle, encodeJson, getNativeLib } from "./ffi.js";
-import type { GridSpec } from "./types.js";
+import { traceCall } from "./trace.js";
+import type { CrsMode, GridSpec } from "./types.js";
 
 function f32SlicePtr(arr: Float32Array): ReturnType<typeof bufPtr> {
   if (arr.byteLength === 0) return null;
@@ -113,4 +114,47 @@ export function contoursFromGrid(
     threshArr.length,
   );
   return DataFrame.fromHandle(checkHandle(h, "contoursFromGrid"));
+}
+
+/** Options for `gridPolygonWeights()`. */
+export interface GridPolygonWeightsOptions {
+  /** Binary WKB polygon column name on `polygonsDf`. */
+  geomCol: string;
+  /**
+   * Coordinate mode: `"geographic"` (default, `cos(lat)` cell-area weighting + `±360°`
+   * antimeridian normalization) or `"projected"` (planar area).
+   */
+  crsMode?: CrsMode;
+}
+
+/**
+ * Computes exact normalized cell-to-polygon area weights for a WKB polygon `DataFrame`
+ * against a regular `GridSpec` (cell-center convention matching `sampleGridBilinear()`).
+ *
+ * Returns a sparse `DataFrame` with columns:
+ * - `polygon_idx` (`UInt32`): 0-based row index in `polygonsDf`
+ * - `cell_idx` (`UInt32`): flattened row-major grid cell index (`row * width + col`)
+ * - `area_weight` (`Float64`): normalized overlap weight summing to `1.0` per matched polygon
+ *
+ * Tiny sub-cell polygons fall back to their interior point / centroid containing cell (`weight = 1.0`).
+ */
+export function gridPolygonWeights(
+  spec: GridSpec,
+  polygonsDf: DataFrame,
+  opts: GridPolygonWeightsOptions,
+): DataFrame {
+  return traceCall("execution", "gridPolygonWeights", () => {
+    const lib = getNativeLib();
+    const payload = encodeJson({
+      spec,
+      geomCol: opts.geomCol,
+      crsMode: opts.crsMode ?? "geographic",
+    });
+    const h = lib.symbols.bp_grid_polygon_weights(
+      polygonsDf.rawHandle,
+      bufPtr(payload),
+      payload.byteLength,
+    );
+    return DataFrame.fromHandle(checkHandle(h, "gridPolygonWeights"));
+  });
 }

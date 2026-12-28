@@ -74,6 +74,10 @@ if (opts.mode === "native") {
   const out = resolve(opts.outDir);
   mkdirSync(out, { recursive: true });
   copyFileSync(join(rootDir, "LICENSE"), join(out, "LICENSE"));
+  copyFileSync(
+    join(rootDir, "crates/edge-spatial-wasm/README.md"),
+    join(out, "README.md"),
+  );
 
   const pkg = {
     name: "@cosmkiwi/edge-spatial-wasm",
@@ -98,7 +102,7 @@ if (opts.mode === "native") {
         import: "./web/edge_spatial_wasm.js",
       },
     },
-    files: ["bundler/", "web/", "LICENSE"],
+    files: ["bundler/", "web/", "README.md", "LICENSE"],
     sideEffects: ["./bundler/edge_spatial_wasm.js"],
     repository: {
       type: "git",
@@ -131,6 +135,7 @@ if (opts.mode === "native") {
     "dist/**/*.js",
     "dist/**/*.d.ts",
     "dist/**/*.map",
+    "skills/**",
     "llms.txt",
     "README.md",
     "LICENSE",
