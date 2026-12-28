@@ -5,10 +5,11 @@ use std::collections::{BinaryHeap, VecDeque};
 use std::ops::ControlFlow;
 use std::sync::OnceLock;
 
-use geo::{Coord, Distance, Euclidean, Geometry, Haversine, Point};
+use geo::{Coord, Geometry, Point};
 use rstar::{AABB, RTree, RTreeObject};
 
 use crate::length::{CrsMode, geometry_length};
+use crate::proximity::{point_distance, search_envelopes};
 use crate::wkb_io::parse_wkb;
 
 /// Compact iterative path-compressed Union-Find (disjoint-set union).
@@ -54,6 +55,11 @@ const CSR_MAGIC: &[u8; 4] = b"CKGR";
 const CSR_VERSION: u16 = 1;
 const CSR_FLAG_DIRECTED: u16 = 1 << 0;
 const CSR_FLAG_EDGE_IDS: u16 = 1 << 1;
+
+/// Upper bound on dense node table size (`num_nodes`) enforced identically in
+/// `NetworkGraph::from_edges()` and `NetworkGraph::from_csr_bytes()` to prevent
+/// sparse `u32` IDs from triggering multi-GB allocations.
+pub const MAX_GRAPH_NODES: u32 = 50_000_000;
 
 #[derive(Debug, Clone, Copy)]
 pub struct EdgeRecord {
@@ -195,19 +201,39 @@ impl NetworkGraph {
         for i in 0..n {
             let from = from_nodes[i];
             let to = to_nodes[i];
+            let length_m = lengths_m[i];
+            if !length_m.is_finite() || length_m < 0.0 {
+                return Err(format!(
+                    "invalid edge length_m at index {i}: {length_m} (must be finite and >= 0)"
+                ));
+            }
             has_any = true;
             max_node = max_node.max(from).max(to);
             edges.push(EdgeRecord {
                 from,
                 to,
-                length_m: lengths_m[i].max(0.0),
+                length_m,
                 is_open: is_open.is_none_or(|o| o[i]),
             });
         }
 
+        let num_nodes = if has_any {
+            let count = max_node
+                .checked_add(1)
+                .ok_or_else(|| "node ID overflow (u32::MAX is not allowed)".to_string())?;
+            if count > MAX_GRAPH_NODES {
+                return Err(format!(
+                    "node count {count} exceeds MAX_GRAPH_NODES ({MAX_GRAPH_NODES}); remap sparse node IDs to dense 0..N indices"
+                ));
+            }
+            count
+        } else {
+            0
+        };
+
         Ok(Self {
             directed,
-            num_nodes: if has_any { max_node + 1 } else { 0 },
+            num_nodes,
             edges,
             cached_adj: OnceLock::new(),
         })
@@ -228,37 +254,40 @@ impl NetworkGraph {
             return Err("is_open length must match geometry count".to_string());
         }
 
-        let tol_m = snap_tolerance_m.max(0.0);
-        // Conservative degree search radius when in geographic CRS (~111km/deg, padded for high latitudes).
-        let search_radius = match crs {
-            CrsMode::Projected => tol_m,
-            CrsMode::Geographic => (tol_m / 40_000.0).max(1e-7),
-        };
+        if !snap_tolerance_m.is_finite() || snap_tolerance_m < 0.0 {
+            return Err(format!(
+                "invalid snap_tolerance_m: {snap_tolerance_m} (must be finite and >= 0)"
+            ));
+        }
+        let tol_m = snap_tolerance_m;
 
         let mut tree: RTree<SnapNode> = RTree::new();
         let mut next_node_id = 0u32;
         let mut edges = Vec::with_capacity(wkbs.len());
 
-        let mut get_or_insert_node = |c: Coord<f64>, next_node_id: &mut u32| -> u32 {
-            let env = AABB::from_corners(
-                [c.x - search_radius, c.y - search_radius],
-                [c.x + search_radius, c.y + search_radius],
-            );
-            let mut best: Option<(u32, f64)> = None;
-            let _ = tree.locate_in_envelope_intersecting_int(env, |cand| {
-                let d = match crs {
-                    CrsMode::Projected => {
-                        Euclidean.distance(Point::from(c), Point::from(cand.coord))
-                    }
-                    CrsMode::Geographic => {
-                        Haversine.distance(Point::from(c), Point::from(cand.coord))
-                    }
-                };
-                if d <= tol_m && best.is_none_or(|(_, bd)| d < bd) {
-                    best = Some((cand.id, d));
+        let mut get_or_insert_node = |raw_c: Coord<f64>, next_node_id: &mut u32| -> u32 {
+            // Normalize geographic longitudes into [-180, 180) so queries crossing ±180°
+            // match `proximity::search_envelopes()` in both directions.
+            let c = if crs == CrsMode::Geographic && raw_c.x.is_finite() && raw_c.y.is_finite() {
+                Coord {
+                    x: (raw_c.x + 180.0).rem_euclid(360.0) - 180.0,
+                    y: raw_c.y.clamp(-90.0, 90.0),
                 }
-                ControlFlow::<()>::Continue(())
-            });
+            } else {
+                raw_c
+            };
+            let envs = search_envelopes(c.x, c.y, tol_m, crs);
+            let mut env_buf = [AABB::from_point([0.0, 0.0]); 2];
+            let mut best: Option<(u32, f64)> = None;
+            for &env in envs.as_slice(&mut env_buf) {
+                let _ = tree.locate_in_envelope_intersecting_int(env, |cand| {
+                    let d = point_distance(Point::from(c), Point::from(cand.coord), crs);
+                    if d <= tol_m && best.is_none_or(|(_, bd)| d < bd) {
+                        best = Some((cand.id, d));
+                    }
+                    ControlFlow::<()>::Continue(())
+                });
+            }
             if let Some((id, _)) = best {
                 id
             } else {
@@ -637,14 +666,21 @@ impl NetworkGraph {
         to_node: u32,
         custom_costs: Option<&[f64]>,
     ) -> Result<Option<ShortestPathResult>, String> {
-        if let Some(costs) = custom_costs
-            && costs.len() != self.edges.len()
-        {
-            return Err(format!(
-                "custom cost length ({}) != edge count ({})",
-                costs.len(),
-                self.edges.len()
-            ));
+        if let Some(costs) = custom_costs {
+            if costs.len() != self.edges.len() {
+                return Err(format!(
+                    "custom cost length ({}) != edge count ({})",
+                    costs.len(),
+                    self.edges.len()
+                ));
+            }
+            for (i, &c) in costs.iter().enumerate() {
+                if !c.is_finite() || c < 0.0 {
+                    return Err(format!(
+                        "invalid custom cost at edge {i}: {c} (must be finite and >= 0)"
+                    ));
+                }
+            }
         }
         if from_node >= self.num_nodes || to_node >= self.num_nodes {
             return Ok(None);
@@ -722,7 +758,7 @@ impl NetworkGraph {
             }
 
             let mut relax = |next: usize, edge_idx: usize, default_w: f64| {
-                let w = custom_costs.map_or(default_w, |c| c[edge_idx].max(0.0));
+                let w = custom_costs.map_or(default_w, |c| c[edge_idx]);
                 if !w.is_finite() {
                     return;
                 }
@@ -826,6 +862,11 @@ impl NetworkGraph {
         let directed = (flags & CSR_FLAG_DIRECTED) != 0;
         let has_edge_ids = (flags & CSR_FLAG_EDGE_IDS) != 0;
         let num_nodes = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
+        if num_nodes > MAX_GRAPH_NODES {
+            return Err(format!(
+                "CSR num_nodes {num_nodes} exceeds MAX_GRAPH_NODES ({MAX_GRAPH_NODES})"
+            ));
+        }
         let num_edges = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
 
         let n_nodes = num_nodes as usize;
@@ -1185,5 +1226,108 @@ mod tests {
         let sp = net.shortest_path(0, 1).unwrap();
         assert_eq!(sp.edge_indices, vec![1]);
         assert!((sp.total_cost - 5.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn from_edges_and_custom_costs_reject_invalid_weights_and_sparse_ids() {
+        assert!(NetworkGraph::from_edges(&[0], &[1], &[-1.0], None, true).is_err());
+        assert!(NetworkGraph::from_edges(&[0], &[1], &[f64::NAN], None, true).is_err());
+        assert!(NetworkGraph::from_edges(&[0], &[1], &[f64::INFINITY], None, true).is_err());
+        assert!(NetworkGraph::from_edges(&[0], &[u32::MAX], &[1.0], None, true).is_err());
+        assert!(NetworkGraph::from_edges(&[0], &[MAX_GRAPH_NODES], &[1.0], None, true).is_err());
+
+        let net = NetworkGraph::from_edges(&[0], &[1], &[10.0], None, true).unwrap();
+        assert!(net.shortest_path_with_costs(0, 1, Some(&[-0.5])).is_err());
+        assert!(
+            net.shortest_path_with_costs(0, 1, Some(&[f64::NAN]))
+                .is_err()
+        );
+        assert!(
+            net.shortest_path_with_costs(0, 1, Some(&[f64::INFINITY]))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn from_wkb_snapped_rejects_invalid_tolerance_and_snaps_high_lat_polar_and_antimeridian() {
+        // Invalid snap_tolerance_m must error
+        assert!(
+            NetworkGraph::from_wkb_snapped(&[], -1.0, CrsMode::Geographic, None, true).is_err()
+        );
+        assert!(
+            NetworkGraph::from_wkb_snapped(&[], f64::NAN, CrsMode::Geographic, None, true).is_err()
+        );
+        assert!(
+            NetworkGraph::from_wkb_snapped(&[], f64::INFINITY, CrsMode::Projected, None, true)
+                .is_err()
+        );
+
+        let line =
+            |coords: Vec<(f64, f64)>| encode_wkb(&Geometry::LineString(LineString::from(coords)));
+
+        // 1. Wellington (-41.29°): ~5m separation snaps within 10m tolerance
+        let w1 = line(vec![(174.77000, -41.29000), (174.77500, -41.29000)]);
+        let w2 = line(vec![(174.77505, -41.29000), (174.78000, -41.29000)]);
+        let g_wlg = NetworkGraph::from_wkb_snapped(
+            &[Some(w1.as_slice()), Some(w2.as_slice())],
+            10.0,
+            CrsMode::Geographic,
+            None,
+            true,
+        )
+        .unwrap();
+        assert_eq!(g_wlg.edges[0].to, g_wlg.edges[1].from);
+
+        // 2. High latitude (78°N, cos(78°) ≈ 0.208 -> old tol/40_000 heuristic failed here!)
+        // 0.002° lon at 78°N is ~46.2 m; must snap cleanly with 50 m tolerance.
+        let h1 = line(vec![(15.0, 78.0), (15.01, 78.0)]);
+        let h2 = line(vec![(15.012, 78.0), (15.02, 78.0)]);
+        let g_hi = NetworkGraph::from_wkb_snapped(
+            &[Some(h1.as_slice()), Some(h2.as_slice())],
+            50.0,
+            CrsMode::Geographic,
+            None,
+            true,
+        )
+        .unwrap();
+        assert_eq!(g_hi.edges[0].to, g_hi.edges[1].from);
+
+        // 3. Near-polar (89.9995°N): opposite longitudes are ~111 m apart; must snap with 150 m tol.
+        let p1 = line(vec![(0.0, 89.99), (0.0, 89.9995)]);
+        let p2 = line(vec![(180.0, 89.9995), (180.0, 89.99)]);
+        let g_pole = NetworkGraph::from_wkb_snapped(
+            &[Some(p1.as_slice()), Some(p2.as_slice())],
+            150.0,
+            CrsMode::Geographic,
+            None,
+            true,
+        )
+        .unwrap();
+        assert_eq!(g_pole.edges[0].to, g_pole.edges[1].from);
+
+        // 4. Antimeridian (±180°) in BOTH directions (east->west and west->east at lat -44° Chatham)
+        // 0.0002° lon at -44° is ~16 m -> snaps with 25 m tolerance.
+        let a1 = line(vec![(179.99, -44.0), (179.9999, -44.0)]);
+        let a2 = line(vec![(-179.9999, -44.0), (-179.99, -44.0)]);
+        let g_am_ew = NetworkGraph::from_wkb_snapped(
+            &[Some(a1.as_slice()), Some(a2.as_slice())],
+            25.0,
+            CrsMode::Geographic,
+            None,
+            true,
+        )
+        .unwrap();
+        assert_eq!(g_am_ew.edges[0].to, g_am_ew.edges[1].from);
+
+        // Reverse order (west first, then east)
+        let g_am_we = NetworkGraph::from_wkb_snapped(
+            &[Some(a2.as_slice()), Some(a1.as_slice())],
+            25.0,
+            CrsMode::Geographic,
+            None,
+            true,
+        )
+        .unwrap();
+        assert_eq!(g_am_we.edges[1].to, g_am_we.edges[0].from);
     }
 }

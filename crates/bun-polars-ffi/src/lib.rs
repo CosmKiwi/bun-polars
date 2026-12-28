@@ -1848,6 +1848,26 @@ pub unsafe extern "C" fn bp_network_from_csr(bytes_ptr: *const u8, bytes_len: us
     })
 }
 
+/// Computes exact normalized cell-to-polygon area weights (`polygon_idx`, `cell_idx`, `area_weight`)
+/// for a WKB polygon column against a regular `GridSpec`.
+///
+/// # Safety
+/// `opts_ptr` must be valid for `opts_len` UTF-8 JSON bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bp_grid_polygon_weights(
+    df_handle: u64,
+    opts_ptr: *const u8,
+    opts_len: usize,
+) -> u64 {
+    abi::ffi_try_handle(|| unsafe {
+        let req: spatial_bridge::GridPolygonWeightsRequest = abi::read_json(opts_ptr, opts_len)?;
+        let out_df = registry::with_df(df_handle, |df| {
+            spatial_bridge::grid_polygon_weights_df(df, &req)
+        })?;
+        Ok(registry::insert(HandleEntry::DataFrame(out_df)))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -4,9 +4,11 @@ export { Column } from "./column.js";
 export { DataFrame, type ColumnarValue } from "./data-frame.js";
 export {
   contoursFromGrid,
+  gridPolygonWeights,
   isolinesFromGrid,
   lerpGridFrames,
   sampleGridBilinear,
+  type GridPolygonWeightsOptions,
 } from "./grid.js";
 export { NativeHandle } from "./handle.js";
 export { help } from "./help.js";

@@ -16,7 +16,7 @@ pub struct TriangulationResult {
     pub feature_offsets: Vec<u32>,
 }
 
-fn triangulate_single_polygon(poly: &Polygon<f64>) -> (Vec<f64>, Vec<u32>) {
+pub(crate) fn triangulate_single_polygon(poly: &Polygon<f64>) -> (Vec<f64>, Vec<u32>) {
     if poly.exterior().0.len() < 3 {
         return (Vec::new(), Vec::new());
     }

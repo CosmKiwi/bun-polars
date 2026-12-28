@@ -492,6 +492,10 @@ const FFI_SYMBOLS = {
     args: [FFIType.ptr, FFIType.u64],
     returns: FFIType.u64,
   },
+  bp_grid_polygon_weights: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.u64,
+  },
 } as const;
 
 type NativeLib = ReturnType<typeof dlopen<typeof FFI_SYMBOLS>>;

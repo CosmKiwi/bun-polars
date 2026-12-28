@@ -9,7 +9,8 @@ use cosmkiwi_spatial_core::geom_prep::{
     simplify_single_wkb,
 };
 use cosmkiwi_spatial_core::grid::{
-    GridSpec, contour_polygons_from_grid, isolines_from_grid, lerp_grid_frames,
+    ContourPolygonsResult, ContourTriangulationResult, GridPolygonWeightsResult, GridSpec,
+    contour_polygons_from_grid, grid_polygon_weights, isolines_from_grid, lerp_grid_frames,
     sample_grid_bilinear, sample_grid_bilinear_batch,
 };
 use cosmkiwi_spatial_core::length::{CrsMode, batch_geometry_length_wkb};
@@ -661,46 +662,86 @@ impl WasmGridIsolines {
     }
 }
 
+#[wasm_bindgen(js_name = GridContourMesh)]
+pub struct WasmGridContourMesh {
+    inner: ContourTriangulationResult,
+}
+
+#[wasm_bindgen(js_class = GridContourMesh)]
+impl WasmGridContourMesh {
+    /// Interleaved 2D `Float32Array` vertices `[x0, y0, x1, y1, ...]` for direct GPU `ARRAY_BUFFER` upload.
+    #[wasm_bindgen(getter, js_name = verticesF32)]
+    pub fn vertices_f32(&self) -> Vec<f32> {
+        self.inner.vertices_f32.clone()
+    }
+
+    /// Globally vertex-offset `Uint32Array` triangle indices for a single `ELEMENT_ARRAY_BUFFER`.
+    #[wasm_bindgen(getter, js_name = triangleIndices)]
+    pub fn triangle_indices(&self) -> Vec<u32> {
+        self.inner.triangle_indices.clone()
+    }
+
+    /// Per-band index slice offsets (`length == bandMin.length + 1`) for one `drawElements` call per band.
+    #[wasm_bindgen(getter, js_name = bandIndexOffsets)]
+    pub fn band_index_offsets(&self) -> Vec<u32> {
+        self.inner.band_index_offsets.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = bandMin)]
+    pub fn band_min(&self) -> Vec<f32> {
+        self.inner.band_min.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = bandMax)]
+    pub fn band_max(&self) -> Vec<f32> {
+        self.inner.band_max.clone()
+    }
+}
+
 #[wasm_bindgen(js_name = GridContourPolygons)]
 pub struct WasmGridContourPolygons {
-    vertices: Vec<f64>,
-    ring_offsets: Vec<u32>,
-    band_indices: Vec<u32>,
-    band_min: Vec<f32>,
-    band_max: Vec<f32>,
+    inner: ContourPolygonsResult,
 }
 
 #[wasm_bindgen(js_class = GridContourPolygons)]
 impl WasmGridContourPolygons {
     #[wasm_bindgen(getter)]
     pub fn vertices(&self) -> Vec<f64> {
-        self.vertices.clone()
+        self.inner.vertices.clone()
     }
 
     /// Half-size `Float32Array` vertex view (~1 m precision at 180° lon) for fast Canvas2D/WebGL transfer.
     #[wasm_bindgen(getter, js_name = verticesF32)]
     pub fn vertices_f32(&self) -> Vec<f32> {
-        self.vertices.iter().map(|&v| v as f32).collect()
+        self.inner.vertices.iter().map(|&v| v as f32).collect()
     }
 
     #[wasm_bindgen(getter, js_name = ringOffsets)]
     pub fn ring_offsets(&self) -> Vec<u32> {
-        self.ring_offsets.clone()
+        self.inner.ring_offsets.clone()
     }
 
     #[wasm_bindgen(getter, js_name = bandIndices)]
     pub fn band_indices(&self) -> Vec<u32> {
-        self.band_indices.clone()
+        self.inner.band_indices.clone()
     }
 
     #[wasm_bindgen(getter, js_name = bandMin)]
     pub fn band_min(&self) -> Vec<f32> {
-        self.band_min.clone()
+        self.inner.band_min.clone()
     }
 
     #[wasm_bindgen(getter, js_name = bandMax)]
     pub fn band_max(&self) -> Vec<f32> {
-        self.band_max.clone()
+        self.inner.band_max.clone()
+    }
+
+    /// Triangulates all contour bands via `earcut` while preserving interior holes, returning
+    /// GPU-ready `verticesF32`, globally vertex-offset `triangleIndices`, and `bandIndexOffsets`.
+    pub fn triangulate(&self) -> WasmGridContourMesh {
+        WasmGridContourMesh {
+            inner: self.inner.triangulate(),
+        }
     }
 }
 
@@ -816,14 +857,83 @@ pub fn wasm_contour_polygons_from_grid(
         dx,
         dy,
     };
-    let res = contour_polygons_from_grid(grid, &spec, thresholds).map_err(to_js_err)?;
-    Ok(WasmGridContourPolygons {
-        vertices: res.vertices,
-        ring_offsets: res.ring_offsets,
-        band_indices: res.band_indices,
-        band_min: res.band_min,
-        band_max: res.band_max,
-    })
+    let inner = contour_polygons_from_grid(grid, &spec, thresholds).map_err(to_js_err)?;
+    Ok(WasmGridContourPolygons { inner })
+}
+
+#[wasm_bindgen(js_name = GridPolygonWeights)]
+pub struct WasmGridPolygonWeights {
+    inner: GridPolygonWeightsResult,
+}
+
+#[wasm_bindgen(js_class = GridPolygonWeights)]
+impl WasmGridPolygonWeights {
+    #[wasm_bindgen(getter, js_name = polygonIndices)]
+    pub fn polygon_indices(&self) -> Vec<u32> {
+        self.inner.polygon_indices.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = cellIndices)]
+    pub fn cell_indices(&self) -> Vec<u32> {
+        self.inner.cell_indices.clone()
+    }
+
+    #[wasm_bindgen(getter, js_name = areaWeights)]
+    pub fn area_weights(&self) -> Vec<f64> {
+        self.inner.area_weights.clone()
+    }
+}
+
+/// Computes exact normalized cell-to-polygon area weights (`sum == 1.0` per matched polygon)
+/// from packed WKB polygons `(wkb_data, offsets)` against a regular `GridSpec`.
+#[wasm_bindgen(js_name = gridPolygonWeights)]
+#[allow(clippy::too_many_arguments)]
+pub fn wasm_grid_polygon_weights(
+    width: usize,
+    height: usize,
+    lon_min: f64,
+    lat_min: f64,
+    dx: f64,
+    dy: f64,
+    wkb_data: &[u8],
+    offsets: &[u32],
+    crs_mode: Option<String>,
+) -> Result<WasmGridPolygonWeights, JsValue> {
+    if offsets.is_empty() {
+        return Err(to_js_err(
+            "offsets length must be >= 1 (num_polygons + 1)".to_string(),
+        ));
+    }
+    let crs = match crs_mode.as_deref() {
+        Some(c) => CrsMode::parse(c).map_err(to_js_err)?,
+        None => CrsMode::Geographic,
+    };
+    let n = offsets.len() - 1;
+    let mut slices: Vec<Option<&[u8]>> = Vec::with_capacity(n);
+    for i in 0..n {
+        let start = offsets[i] as usize;
+        let end = offsets[i + 1] as usize;
+        if end < start || end > wkb_data.len() {
+            return Err(to_js_err(format!(
+                "invalid WKB slice offsets [{start}..{end}] at polygon {i}"
+            )));
+        }
+        if start == end {
+            slices.push(None);
+        } else {
+            slices.push(Some(&wkb_data[start..end]));
+        }
+    }
+    let spec = GridSpec {
+        width,
+        height,
+        lon_min,
+        lat_min,
+        dx,
+        dy,
+    };
+    let inner = grid_polygon_weights(&spec, &slices, crs).map_err(to_js_err)?;
+    Ok(WasmGridPolygonWeights { inner })
 }
 
 #[cfg(test)]
