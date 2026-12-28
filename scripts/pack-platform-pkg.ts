@@ -135,6 +135,7 @@ if (opts.mode === "native") {
     "dist/**/*.js",
     "dist/**/*.d.ts",
     "dist/**/*.map",
+    "skills/**",
     "llms.txt",
     "README.md",
     "LICENSE",

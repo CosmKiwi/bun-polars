@@ -144,14 +144,34 @@ try {
   iso.free();
 }
 
-// Watertight filled contour bands (zero JSON; flat ring buffers)
+// Watertight filled contour bands (zero JSON; flat ring buffers + optional earcut GPU mesh)
 const bands = contourPolygonsFromGrid(mid, 161, 97, 150.0, -52.0, 0.25, 0.25, new Float32Array([0.5, 2, 5, 10, Infinity]));
 try {
   const vertices: Float32Array = bands.verticesF32; // or bands.vertices (Float64Array)
   const ringOffsets: Uint32Array = bands.ringOffsets;
   const bandIndices: Uint32Array = bands.bandIndices;
+
+  // Triangulate directly into a single GPU ARRAY_BUFFER + ELEMENT_ARRAY_BUFFER (preserving interior holes)
+  const mesh = bands.triangulate();
+  try {
+    const meshVerts: Float32Array = mesh.verticesF32;
+    const triIndices: Uint32Array = mesh.triangleIndices;
+    const bandOffsets: Uint32Array = mesh.bandIndexOffsets; // drawElements slice per band
+  } finally {
+    mesh.free();
+  }
 } finally {
   bands.free();
+}
+
+// Sparse cell-to-polygon zonal weights from packed WKB polygons
+const weights = gridPolygonWeights(161, 97, 150.0, -52.0, 0.25, 0.25, polyWkbData, polyWkbOffsets, "geographic");
+try {
+  const polyIndices: Uint32Array = weights.polygonIndices;
+  const cellIndices: Uint32Array = weights.cellIndices;
+  const areaWeights: Float64Array = weights.areaWeights;
+} finally {
+  weights.free();
 }
 ```
 

@@ -33,6 +33,19 @@ export const HELP_ITEMS: readonly HelpItem[] = [
     "returns": "void"
   },
   {
+    "name": "readGeoParquetMeta",
+    "kind": "function",
+    "description": "Reads only the Parquet file footer and returns parsed GeoParquet 1.1.0 `\"geo\"` metadata (or `null` if the file is a plain Parquet without `\"geo\"` key-value metadata). Performs zero row-group reads.",
+    "signature": "readGeoParquetMeta(path: string): GeoParquetMetadata | null",
+    "parameters": [
+      {
+        "name": "path",
+        "type": "string"
+      }
+    ],
+    "returns": "GeoParquetMetadata | null"
+  },
+  {
     "name": "LazyFrame",
     "kind": "class",
     "description": "Class LazyFrame.",

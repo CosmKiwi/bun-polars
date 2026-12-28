@@ -119,6 +119,7 @@ jobs:
         if: needs.changes.outputs.code == 'true'
         run: |
           bun test scripts/
+          bun run docs:verify-skill
           bun run benchmarks:verify-report
 
   windows-ffi:

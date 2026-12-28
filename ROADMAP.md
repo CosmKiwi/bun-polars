@@ -1,6 +1,6 @@
 # Roadmap
 
-This document tracks shipped milestones (`0.1.x` → `0.2.8`) and planned work for `@cosmkiwi/bun-polars` and `@cosmkiwi/edge-spatial-wasm`. With `0.2.0`–`0.2.8` production hardening, exploratory/AI-native DX, profiling/contracts, streaming, spatial proximity indexes, and pure-Rust regular-grid contours complete, the next milestone (`0.3.x`) focuses on **cloud/sharded I/O, extended spatial/graph primitives, and Arrow interop**.
+This document tracks shipped milestones (`0.1.x` → `0.3.0`) and planned work for `@cosmkiwi/bun-polars` and `@cosmkiwi/edge-spatial-wasm`. With `0.2.0`–`0.3.0` production hardening, exploratory/AI-native DX, profiling/contracts, streaming, spatial proximity indexes, pure-Rust regular-grid contours/zonal weights, GPU contour triangulation, and GeoParquet 1.1.0 metadata complete, the next milestones (`0.3.x`) focus on **cloud/sharded I/O, extended spatial/graph primitives, and Arrow interop**.
 
 ---
 
@@ -151,16 +151,24 @@ Performance pass driven directly by 60 FPS Web Worker telemetry on real 0.25° s
 
 ---
 
-## `0.3.x` — Distributed Execution, Cloud I/O & Extended Ecosystem (Priority 3)
+## `0.3.0` — Zonal Grid Weights, GPU Contour Triangulation, GeoParquet 1.1.0 & Packaged Skill (Shipped)
+
+- **Regular-Grid Zonal Aggregation (`gridPolygonWeights`):** Pure-Rust exact cell-box clipping against WKB polygons (full-cell containment fast path, `cos(lat)` geographic area weighting, per-polygon `{-360, 0, +360}` antimeridian wrapping, and `interior_point`/`centroid` sub-cell fallback) emitting sparse `(polygon_idx, cell_idx, area_weight)` tables across both native Bun (`rayon`) and `@cosmkiwi/edge-spatial-wasm`.
+- **GPU-Ready Contour Triangulation (`GridContourPolygons.triangulate()`):** Hole-preserving `geo::TriangulateEarcut` triangulation in `@cosmkiwi/edge-spatial-wasm` returning `GridContourMesh` (`verticesF32`, globally vertex-offset `triangleIndices`, `bandIndexOffsets`) for single-buffer WebGL2/WebGPU `drawElements` rendering.
+- **GeoParquet 1.1.0 `geo` Metadata:** Opt-in `WriteParquetOptions.geo` on `df.writeParquet()` (auto-computing `bbox` & `geometry_types` in parallel when omitted) and `lf.sinkParquet()`, distinguishing omitted OGC:CRS84 vs explicit `crs: null` vs PROJJSON, plus footer-only `readGeoParquetMeta(path)`.
+- **Network & Snapping Hardening:** Enforced shared `MAX_GRAPH_NODES`, strict finite non-negative validation on edge lengths, custom shortest-path costs, and `snap_tolerance_m`, and replaced the legacy geographic snapping heuristic in `from_wkb_snapped()` with `proximity::search_envelopes()` (verified at high latitudes, poles, and `±180°`).
+- **Oracle Verification & Packaged Agent DX:** Added independent conservation/fuzz oracle tests (`gridPolygonWeights`, `GridContourPolygons.triangulate()`, `allocateLineToPolygons`), standalone `crates/edge-spatial-wasm/README.md`, and a bundled `skills/bun-polars/SKILL.md` validated in CI via `bun run docs:verify-skill`.
+
+---
+
+## `0.3.x` — Distributed Execution, Cloud I/O & Extended Ecosystem (Next)
 
 - **Cloud & Async Object-Store I/O (`s3://`, `gs://`, `az://`, `https://`):**
   - Wire Polars `cloud` / `aws` / `gcp` / `azure` / `http` features with typed `cloudOptions` (credentials, custom endpoints for Cloudflare R2 / MinIO, retry/timeout settings) and contract tests for parallel HTTP/S3 Parquet range reads.
 - **Parquet Row-Group & Slice Sharding:**
   - Expose `slice` / row-group range options on `scanParquet()` to support horizontal sharding across Bun `Worker` threads or multi-node workers, exchanging partial aggregates via Arrow IPC (`toIpc()` / `readIpc()`).
 - **Extended Spatial & Graph Capabilities:**
-  - GeoParquet metadata / CRS preservation, cloud-native static catalog interop (GeoParquet + STAC JSON + column docs from `df.profile()` & `geometryBounds()`), and polygon-to-polygon spatial joins / overlay operations.
-  - Regular-grid-to-polygon zonal aggregation (`gridPolygonWeights(spec, polygonsWkb)`): pure-Rust exact cell-box clipping against polygon WKB (with automatic centroid/bilinear fallback for sub-cell polygons) emitting a reusable sparse `(polygon_idx, cell_idx, area_weight)` table for sub-millisecond zonal means/peaks/volumes across native Bun and `@cosmkiwi/edge-spatial-wasm`.
-  - GPU-ready `earcut` triangulation on `GridContourPolygons` (`@cosmkiwi/edge-spatial-wasm`): emit globally vertex-offset `triangleIndices: Uint32Array` + `bandIndexOffsets: Uint32Array` directly against `verticesF32` via `geo::TriangulateEarcut`, enabling WebGL2/WebGPU renderers to bind a single `ARRAY_BUFFER` + `ELEMENT_ARRAY_BUFFER` and draw every band in one `drawElements` call per band with zero re-packing.
+  - Cloud-native static catalog interop (GeoParquet + STAC JSON + column docs from `df.profile()` & `geometryBounds()`) and polygon-to-polygon spatial joins / overlay operations.
   - Local OpenStreetMap `.osm.pbf` reader (`readOsmPbf` / `scanOsmPbf` via pure-Rust `osmpbf`) producing Polars DataFrames of nodes and routable edges with WKB geometries that feed directly into `SpatialIndex` (`rstar`) and `NetworkGraph` (native CSR).
   - Tarjan's single-point-of-failure analysis (`bridges()` / `articulationPoints()`) directly over cached CSR adjacency (native + `wasm32`, zero extra dependencies) for identifying critical pipes, cables, and junctions.
   - Incremental graph mutation / dynamic edge-weight overlays without rebuilding the full CSR `.graph.bin`.

@@ -1,6 +1,6 @@
 {
   "name": "@cosmkiwi/bun-polars",
-  "version": "0.2.8",
+  "version": "0.3.0",
   "description": "Native Rust Polars SQL/LazyFrame, geospatial, and network connectivity engine for Bun",
   "license": "MIT",
   "type": "module",
@@ -17,6 +17,7 @@
     "dist/**/*.js",
     "dist/**/*.d.ts",
     "dist/**/*.map",
+    "skills/**",
     "llms.txt",
     "README.md",
     "LICENSE"

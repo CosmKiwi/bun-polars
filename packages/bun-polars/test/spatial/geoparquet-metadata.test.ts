@@ -94,7 +94,24 @@ describe("v0.3.0 Phase 3: GeoParquet 1.1.0 `geo` Metadata Support", () => {
         expect("crs" in nullMeta!.columns.geom).toBe(true);
         expect(nullMeta!.columns.geom.crs).toBeNull();
 
-        // 5. Validation errors
+        // 5. All-null Binary WKB column must omit bbox (never emit [0,0,0,0] or [Infinity,...])
+        const emptyGeomPath = path.join(tmpDir, "all-null-geom.parquet");
+        using emptyGeomDf = DataFrame.fromColumns({
+          id: new Int32Array([1, 2]),
+          geom: {
+            offsets: new Uint32Array([0, 0, 0]),
+            data: new Uint8Array(0),
+            validity: new Uint8Array([0, 0]),
+            isUtf8: false,
+          },
+        });
+        emptyGeomDf.writeParquet(emptyGeomPath, { geo: { column: "geom" } });
+        const emptyMeta = readGeoParquetMeta(emptyGeomPath);
+        expect(emptyMeta).not.toBeNull();
+        expect("bbox" in emptyMeta!.columns.geom).toBe(false);
+        expect(emptyMeta!.columns.geom.geometry_types).toEqual([]);
+
+        // 6. Validation errors
         expect(() => df.writeParquet(plainPath, { geo: { column: "missing_col" } })).toThrow();
         expect(() => df.writeParquet(plainPath, { geo: { column: "id" } })).toThrow();
         expect(() =>
