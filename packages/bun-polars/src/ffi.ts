@@ -509,7 +509,20 @@ let cachedLib: NativeLib | null = null;
 export function getNativeLib(): NativeLib {
   if (!cachedLib) {
     const libPath = resolveLibraryPath();
-    cachedLib = dlopen(libPath, FFI_SYMBOLS);
+    try {
+      cachedLib = dlopen(libPath, FFI_SYMBOLS);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (process.platform === "linux" && /GLIBC_|musl|libc\.musl|not found/i.test(msg)) {
+        throw new Error(
+          `Failed to load native library "${libPath}": ${msg}\n` +
+            `Prebuilt Linux binaries for @cosmkiwi/bun-polars target glibc >= 2.35 (Debian 12 / Ubuntu 22.04+ / oven/bun:1). ` +
+            `Alpine/musl and older glibc hosts are not supported by prebuilt binaries — use a glibc container or build from source with "cargo build --release -p bun-polars-ffi" and set BUN_POLARS_LIB_PATH.`,
+          { cause: err },
+        );
+      }
+      throw err;
+    }
   }
   return cachedLib;
 }

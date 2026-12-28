@@ -420,6 +420,9 @@ impl LineIndex {
                 "maxDistanceMeters must be finite and >= 0 (got {max_d})"
             ));
         }
+        if crs == CrsMode::Geographic {
+            crate::length::validate_geographic_coords_batch(xs, ys, validity)?;
+        }
 
         type SnapTuple = (
             Option<String>,
@@ -495,6 +498,9 @@ impl LineIndex {
             return Err(format!(
                 "radiusMeters must be finite and >= 0 (got {radius_meters})"
             ));
+        }
+        if crs == CrsMode::Geographic {
+            crate::length::validate_geographic_coords_batch(xs, ys, validity)?;
         }
 
         // Per-query deduplicated hits: (line_idx, seg_idx, dist, snap_x, snap_y, local_t)

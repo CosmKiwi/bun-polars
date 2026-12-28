@@ -1787,7 +1787,7 @@ pub unsafe extern "C" fn bp_network_accumulate_flow(
     })
 }
 
-/// Computes least-cost shortest path via A* (with optional custom `cost_col` on `df_handle`)
+/// Computes least-cost shortest path via Dijkstra (with optional custom `cost_col` on `df_handle`)
 /// and writes JSON result to `(out_ptr, out_len)`.
 ///
 /// # Safety

@@ -56,23 +56,33 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-24.04
+          - runner: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             os: linux
             cpu: x64
             lib: libbun_polars_ffi.so
-          - runner: ubuntu-24.04-arm
+          - runner: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
             os: linux
             cpu: arm64
             lib: libbun_polars_ffi.so
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            os: darwin
+            cpu: arm64
+            lib: libbun_polars_ffi.dylib
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            os: darwin
+            cpu: x64
+            lib: libbun_polars_ffi.dylib
           - runner: windows-latest
             target: x86_64-pc-windows-msvc
             os: win32
             cpu: x64
             lib: bun_polars_ffi.dll
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v5
 
@@ -92,6 +102,21 @@ jobs:
       - name: Build bun-polars-ffi (${{ matrix.target }})
         run: cargo build --release -p bun-polars-ffi --target ${{ matrix.target }}
 
+      - name: Verify Linux glibc symbol ceiling (<= 2.35)
+        if: matrix.os == 'linux'
+        shell: bash
+        run: |
+          LIB="target/${{ matrix.target }}/release/${{ matrix.lib }}"
+          MAX_GLIBC=$(objdump -T "$LIB" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -uV | tail -n 1 || true)
+          echo "Max required glibc symbol: ${MAX_GLIBC:-none}"
+          if [ -n "$MAX_GLIBC" ]; then
+            VER="${MAX_GLIBC#GLIBC_}"
+            if [ "$(printf '%s\n2.35\n' "$VER" | sort -V | tail -n 1)" != "2.35" ]; then
+              echo "ERROR: $LIB requires $MAX_GLIBC (> GLIBC_2.35 ceiling)" >&2
+              exit 1
+            fi
+          fi
+
       - name: Package @cosmkiwi/bun-polars-${{ matrix.os }}-${{ matrix.cpu }}
         run: >
           bun scripts/pack-platform-pkg.ts
@@ -106,63 +131,6 @@ jobs:
         with:
           name: pkg-${{ matrix.os }}-${{ matrix.cpu }}
           path: dist-native/bun-polars-${{ matrix.os }}-${{ matrix.cpu }}
-
-  build-darwin:
-    name: Build native (darwin-arm64 + darwin-x64)
-    needs: resolve-version
-    runs-on: macos-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: release-darwin
-
-      - uses: oven-sh/setup-bun@v2
-
-      - name: Stamp release version into workspace
-        run: bun scripts/bump-version.ts ${{ needs.resolve-version.outputs.version }}
-
-      - name: Build bun-polars-ffi (aarch64-apple-darwin)
-        run: cargo build --release -p bun-polars-ffi --target aarch64-apple-darwin
-
-      - name: Package @cosmkiwi/bun-polars-darwin-arm64
-        run: >
-          bun scripts/pack-platform-pkg.ts
-          --mode native
-          --version ${{ needs.resolve-version.outputs.version }}
-          --os darwin
-          --cpu arm64
-          --lib target/aarch64-apple-darwin/release/libbun_polars_ffi.dylib
-          --out dist-native/bun-polars-darwin-arm64
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: pkg-darwin-arm64
-          path: dist-native/bun-polars-darwin-arm64
-
-      - name: Build bun-polars-ffi (x86_64-apple-darwin)
-        run: cargo build --release -p bun-polars-ffi --target x86_64-apple-darwin
-
-      - name: Package @cosmkiwi/bun-polars-darwin-x64
-        run: >
-          bun scripts/pack-platform-pkg.ts
-          --mode native
-          --version ${{ needs.resolve-version.outputs.version }}
-          --os darwin
-          --cpu x64
-          --lib target/x86_64-apple-darwin/release/libbun_polars_ffi.dylib
-          --out dist-native/bun-polars-darwin-x64
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: pkg-darwin-x64
-          path: dist-native/bun-polars-darwin-x64
 
   build-wasm:
     name: Build @cosmkiwi/edge-spatial-wasm
@@ -221,7 +189,7 @@ jobs:
 
   publish:
     name: Publish packages to npm
-    needs: [resolve-version, build-native, build-darwin, build-wasm]
+    needs: [resolve-version, build-native, build-wasm]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

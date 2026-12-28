@@ -25,7 +25,7 @@ using graph = NetworkGraph.fromEdges(edges, {
   toCol: "to_node",
   lengthCol: "length_m",
   openCol: "is_open", // edges with false block traversal in trace()
-  directed: true,     // default: false (undirected)
+  directed: true,     // default: true on fromEdges (false on fromWkb)
 });
 ```
 
@@ -82,7 +82,7 @@ using trace = graph.trace({
 
 ## 4. Downstream Flow Accumulation
 
-Propagates per-edge demand (e.g., customer load, runoff, traffic volume) downstream in reverse topological order:
+Propagates per-edge demand (e.g., customer load, runoff, traffic volume) downstream in topological order. Requires a **directed** graph (`directed: true`) and finite demand values:
 
 ```ts
 using flow = graph.accumulateFlow(edges, {
@@ -91,13 +91,16 @@ using flow = graph.accumulateFlow(edges, {
 });
 
 // Columns:
-// edge_idx (UInt32), local_demand (Float64),
-// cumulative_demand (Float64), had_cycle (Boolean)
+// edge_idx (UInt32), cumulative_demand_lps (Float64, named `cumulative_<demandCol>`),
+// upstream_edge_count (UInt32)
 ```
+
+- **Flow-conservation invariant:** At any fan-out node with `k` outgoing DAG edges, incoming `node_demand` splits evenly (`node_demand / k`) across each outgoing edge before adding that edge's local demand — so total demand arriving at all sink nodes (`out_degree == 0`) equals the sum of all open-edge local demands.
+- **SCC cycle breaking (`cycleHandling: "break"`):** Computes strongly connected components (iterative Tarjan SCC) and deterministically breaks intra-SCC back-edges (preferring entry nodes with external inflows, ascending `edge_idx`). Broken back-edges keep their own demand and pre-credit their target node so upstream demand entering a cycle flows cleanly into all downstream DAG branches.
 
 ---
 
-## 5. Least-Cost Shortest Path (A*)
+## 5. Least-Cost Shortest Path (Dijkstra)
 
 Routes between two node IDs using edge `length_m` by default, or any custom numeric `costCol` from a DataFrame:
 
@@ -143,6 +146,6 @@ See [Edge & Browser WASM](./edge-wasm.md) for loading `network.graph.bin` in bro
 | `NetworkGraph.fromCsr(bytes)` | Deserialize binary CSR `.graph.bin` buffer |
 | `graph.connectedComponents()` | Returns `DataFrame` (`edge_idx`, `component_id`, `component_size`, `is_isolated`) |
 | `graph.trace(opts)` | Switch-aware upstream/downstream/both reachability & distance |
-| `graph.accumulateFlow(df, opts)` | Reverse-topological downstream demand accumulation |
-| `graph.shortestPath(from, to, cost?)` | A* routing returning `{ nodeIds, edgeIndices, totalCost } \| null` |
+| `graph.accumulateFlow(df, opts)` | Topological downstream demand accumulation (`edge_idx`, `cumulative_<demandCol>`, `upstream_edge_count`; requires `directed: true`) |
+| `graph.shortestPath(from, to, cost?)` | Dijkstra routing returning `{ nodeIds, edgeIndices, totalCost } \| null` |
 | `graph.toCsr()` | Serialize to compact `.graph.bin` `Uint8Array` for edge WASM |

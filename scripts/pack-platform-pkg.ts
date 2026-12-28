@@ -60,6 +60,7 @@ if (opts.mode === "native") {
     license: "MIT",
     os: [opts.os],
     cpu: [opts.cpu],
+    ...(opts.os === "linux" ? { libc: ["glibc"] } : {}),
     main: `./${libFile}`,
     files: [libFile, "LICENSE"],
     repository: {

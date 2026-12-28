@@ -1074,13 +1074,13 @@ export const HELP_ITEMS: readonly HelpItem[] = [
   {
     "name": "BinaryView",
     "kind": "class",
-    "description": "Lightweight random-access view over a packed `Binary` column returned by `col.toBinaryBuffers()`, avoiding per-row JS buffer allocations."
+    "description": "Lightweight random-access view over a packed `Binary` column returned by `col.toBinaryBuffers()`, avoiding per-row JS buffer allocations. Supports negative indexing (`-1` = last row) matching `Column.get(i)` and throws `RangeError` on out-of-bounds or non-integer indices."
   },
   {
     "name": "isNull",
     "owner": "BinaryView",
     "kind": "method",
-    "description": "Returns `true` if row `index` is null.",
+    "description": "Returns `true` if row `index` is null. Supports negative indexing; throws `RangeError` out of bounds.",
     "signature": "isNull(index: number): boolean",
     "parameters": [
       {
@@ -1094,7 +1094,7 @@ export const HELP_ITEMS: readonly HelpItem[] = [
     "name": "bytes",
     "owner": "BinaryView",
     "kind": "method",
-    "description": "Returns a zero-copy `Uint8Array` subarray for row `index`, or `null` if null.",
+    "description": "Returns a zero-copy `Uint8Array` subarray for row `index`, or `null` if null. Supports negative indexing; throws `RangeError` out of bounds.",
     "signature": "bytes(index: number): Uint8Array | null",
     "parameters": [
       {
@@ -1108,7 +1108,7 @@ export const HELP_ITEMS: readonly HelpItem[] = [
     "name": "equals",
     "owner": "BinaryView",
     "kind": "method",
-    "description": "Compares the raw bytes of row `a` and row `b` without allocating strings or subarrays. Two null rows compare equal; a null and non-null row compare unequal.",
+    "description": "Compares the raw bytes of row `a` and row `b` without allocating strings or subarrays. Two null rows compare equal; a null and non-null row compare unequal. Supports negative indexing; throws `RangeError` out of bounds.",
     "signature": "equals(a: number, b: number): boolean",
     "parameters": [
       {
@@ -1126,7 +1126,7 @@ export const HELP_ITEMS: readonly HelpItem[] = [
     "name": "byteAt",
     "owner": "BinaryView",
     "kind": "method",
-    "description": "Returns the byte at `offset` within row `index`, or `-1` if null or out of bounds. Useful for reading 1-byte ASCII flags/suffixes without allocating a subarray.",
+    "description": "Returns the byte at `offset` within row `index`, or `-1` if null or `offset` is past row end. Supports negative row indexing; throws `RangeError` when row `index` is out of bounds.",
     "signature": "byteAt(index: number, offset?): number",
     "parameters": [
       {
@@ -1149,7 +1149,7 @@ export const HELP_ITEMS: readonly HelpItem[] = [
     "name": "get",
     "owner": "StringView",
     "kind": "method",
-    "description": "Decodes row `index` as a JS string, or returns `null` if null.",
+    "description": "Decodes row `index` as a JS string, or returns `null` if null. Supports negative indexing.",
     "signature": "get(index: number): string | null",
     "parameters": [
       {
@@ -1163,7 +1163,7 @@ export const HELP_ITEMS: readonly HelpItem[] = [
     "name": "getOrEmpty",
     "owner": "StringView",
     "kind": "method",
-    "description": "Decodes row `index` as a JS string, returning `\"\"` for nulls.",
+    "description": "Decodes row `index` as a JS string, returning `\"\"` for nulls. Supports negative indexing.",
     "signature": "getOrEmpty(index: number): string",
     "parameters": [
       {
@@ -1328,7 +1328,7 @@ export const HELP_ITEMS: readonly HelpItem[] = [
   {
     "name": "NetworkGraph",
     "kind": "class",
-    "description": "Topological or spatially-snapped network graph backed by `cosmkiwi-spatial-core`. Supports connected components, switch-aware tracing, flow accumulation, A* routing, and compact binary CSR `.graph.bin` export for edge WASM runtimes."
+    "description": "Topological or spatially-snapped network graph backed by `cosmkiwi-spatial-core`. Supports connected components, switch-aware tracing, flow accumulation, Dijkstra routing, and compact binary CSR `.graph.bin` export for edge WASM runtimes."
   },
   {
     "name": "fromEdges",
@@ -1406,7 +1406,7 @@ export const HELP_ITEMS: readonly HelpItem[] = [
     "name": "accumulateFlow",
     "owner": "NetworkGraph",
     "kind": "method",
-    "description": "Accumulates per-edge demand downstream in reverse topological order.",
+    "description": "Accumulates per-edge demand downstream in topological order (requires `directed: true`). Returns `DataFrame` with columns `edge_idx`, `cumulative_<demandCol>`, `upstream_edge_count`.",
     "signature": "accumulateFlow(df: DataFrame, opts: AccumulateFlowOptions): DataFrame",
     "parameters": [
       {
@@ -1424,7 +1424,7 @@ export const HELP_ITEMS: readonly HelpItem[] = [
     "name": "shortestPath",
     "owner": "NetworkGraph",
     "kind": "method",
-    "description": "Computes least-cost shortest path via A*, returning `null` if unreachable. Optionally routes using a custom numeric `costCol` from `df` instead of edge `length_m`.",
+    "description": "Computes least-cost shortest path via Dijkstra, returning `null` if unreachable. Optionally routes using a custom numeric `costCol` from `df` instead of edge `length_m`.",
     "signature": "shortestPath(fromNode: number, toNode: number, cost?: { df: DataFrame; costCol: string }): ShortestPathResult | null",
     "parameters": [
       {

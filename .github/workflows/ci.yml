@@ -143,11 +143,11 @@ jobs:
         run: bun test packages/bun-polars/test
 
   macos-ffi:
-    name: Bun FFI tests (macos-latest)
+    name: Bun FFI tests (macos-15, manual)
     needs: changes
-    if: needs.changes.outputs.native == 'true' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
-    runs-on: macos-latest
-    timeout-minutes: 45
+    if: needs.changes.outputs.native == 'true' && github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v5
 

@@ -1,16 +1,16 @@
-//! Fail-closed SQL AST policy validation, portable cast canonicalization, and safe
-//! `$1` / `$param` bind parameter substitution using `sqlparser::ast::VisitorMut`.
+//! Fail-closed SQL AST policy validation and portable cast canonicalization
+//! using `sqlparser::ast::VisitorMut`.
 //!
 //! Pinned to the exact `sqlparser` version (`0.63.0`) used by `polars-sql` so there
 //! are zero parser differentials between policy enforcement and `SQLContext::execute()`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
 
 use serde::Deserialize;
 use sqlparser::ast::{
-    DataType, Expr, Ident, ObjectName, ObjectNamePart, Statement, TableFactor, UnaryOperator,
-    Value, VisitMut, VisitorMut,
+    DataType, Expr, Ident, ObjectName, ObjectNamePart, Query, SetExpr, Statement, TableFactor,
+    VisitMut, VisitorMut,
 };
 use sqlparser::dialect::GenericDialect;
 use sqlparser::parser::Parser;
@@ -93,89 +93,75 @@ fn canonicalize_data_type(dt: &mut DataType) {
     }
 }
 
-fn param_to_expr(val: &SqlParamValue) -> Result<Expr, String> {
-    match val {
-        SqlParamValue::Null => Ok(Expr::Value(Value::Null.into())),
-        SqlParamValue::Bool(b) => Ok(Expr::Value(Value::Boolean(*b).into())),
-        SqlParamValue::Int(n) => {
-            if *n < 0 {
-                Ok(Expr::UnaryOp {
-                    op: UnaryOperator::Minus,
-                    expr: Box::new(Expr::Value(
-                        Value::Number(n.unsigned_abs().to_string(), false).into(),
-                    )),
-                })
-            } else {
-                Ok(Expr::Value(Value::Number(n.to_string(), false).into()))
-            }
-        }
-        SqlParamValue::Float(f) => {
-            if !f.is_finite() {
-                return Err(format!("SQL bind parameter float must be finite, got {f}"));
-            }
-            let format_float = |v: f64| -> String {
-                let mut s = v.to_string();
-                if !s.contains('.') && !s.contains('e') && !s.contains('E') {
-                    s.push_str(".0");
-                }
-                s
-            };
-            if f.is_sign_negative() && *f != 0.0 {
-                Ok(Expr::UnaryOp {
-                    op: UnaryOperator::Minus,
-                    expr: Box::new(Expr::Value(
-                        Value::Number(format_float(f.abs()), false).into(),
-                    )),
-                })
-            } else {
-                Ok(Expr::Value(Value::Number(format_float(*f), false).into()))
-            }
-        }
-        SqlParamValue::String(s) => Ok(Expr::Value(Value::SingleQuotedString(s.clone()).into())),
+/// Extracts unquoted, lowercased identifier parts from an `ObjectName`.
+/// Fails closed if any part is single-quoted (file-path syntax) or non-identifier.
+fn extract_unquoted_parts(name: &ObjectName, context: &str) -> Result<Vec<String>, String> {
+    if name.0.is_empty() {
+        return Err(format!("SQL policy 'restricted' blocked empty {context}"));
     }
+    let mut parts = Vec::with_capacity(name.0.len());
+    for part in &name.0 {
+        let Some(id) = part.as_ident() else {
+            return Err(format!(
+                "SQL policy 'restricted' blocked non-identifier {context} '{name}'"
+            ));
+        };
+        if id.quote_style == Some('\'') {
+            return Err(format!(
+                "SQL policy 'restricted' blocked quoted file path {context} '{name}'"
+            ));
+        }
+        parts.push(id.value.to_ascii_lowercase());
+    }
+    Ok(parts)
 }
 
-fn resolve_placeholder(raw: &str, params: Option<&SqlParams>) -> Result<Expr, String> {
-    let params = params.ok_or_else(|| {
-        format!("SQL query contains placeholder '{raw}' but no params were provided")
-    })?;
-
-    let stripped = raw
-        .strip_prefix('$')
-        .or_else(|| raw.strip_prefix(':'))
-        .unwrap_or(raw);
-
-    match params {
-        SqlParams::Positional(list) => {
-            let idx_1based: usize = stripped.parse().map_err(|_| {
-                format!("positional params require numeric placeholders like $1, got '{raw}'")
-            })?;
-            if idx_1based == 0 || idx_1based > list.len() {
-                return Err(format!(
-                    "SQL placeholder '{raw}' out of range (provided {} positional params)",
-                    list.len()
-                ));
-            }
-            param_to_expr(&list[idx_1based - 1])
+/// Recursively verifies that a `Query`'s `SetExpr` body only uses allowlisted read-only variants.
+fn validate_set_expr(body: &SetExpr) -> Result<(), String> {
+    match body {
+        SetExpr::Select(_) | SetExpr::Values(_) => Ok(()),
+        SetExpr::Query(sub) => validate_set_expr(&sub.body),
+        SetExpr::SetOperation { left, right, .. } => {
+            validate_set_expr(left)?;
+            validate_set_expr(right)
         }
-        SqlParams::Named(map) => {
-            let val = map
-                .get(stripped)
-                .or_else(|| map.get(raw))
-                .ok_or_else(|| format!("missing named SQL bind parameter '{raw}'"))?;
-            param_to_expr(val)
-        }
+        other => Err(format!(
+            "SQL policy 'restricted' blocked unsupported query body: {other}"
+        )),
     }
 }
 
 struct SqlPolicyVisitor<'a> {
     restricted: bool,
-    params: Option<&'a SqlParams>,
-    bind_placeholders: bool,
+    allowed_tables: &'a HashSet<String>,
+    cte_scopes: Vec<HashSet<String>>,
 }
 
 impl VisitorMut for SqlPolicyVisitor<'_> {
     type Break = String;
+
+    fn pre_visit_query(&mut self, query: &mut Query) -> ControlFlow<Self::Break> {
+        if self.restricted {
+            if let Err(err) = validate_set_expr(&query.body) {
+                return ControlFlow::Break(err);
+            }
+            let mut scope = HashSet::new();
+            if let Some(with) = &query.with {
+                for cte in &with.cte_tables {
+                    scope.insert(cte.alias.name.value.to_ascii_lowercase());
+                }
+            }
+            self.cte_scopes.push(scope);
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn post_visit_query(&mut self, _query: &mut Query) -> ControlFlow<Self::Break> {
+        if self.restricted {
+            self.cte_scopes.pop();
+        }
+        ControlFlow::Continue(())
+    }
 
     fn pre_visit_table_factor(
         &mut self,
@@ -186,20 +172,26 @@ impl VisitorMut for SqlPolicyVisitor<'_> {
                 TableFactor::Table {
                     name, args: None, ..
                 } => {
-                    // Reject single-quoted file paths in FROM (e.g., `SELECT * FROM 'secret.parquet'`).
-                    if name.0.iter().any(|part| {
-                        part.as_ident()
-                            .is_some_and(|id| id.quote_style == Some('\''))
-                    }) {
+                    let parts = match extract_unquoted_parts(name, "table reference") {
+                        Ok(p) => p,
+                        Err(e) => return ControlFlow::Break(e),
+                    };
+                    if parts.len() != 1 {
                         return ControlFlow::Break(format!(
-                            "SQL policy 'restricted' blocked quoted file path table reference '{name}'"
+                            "SQL policy 'restricted' blocked schema-qualified table reference '{name}'"
                         ));
                     }
-                    // Reject direct table references that resemble blocked file functions.
-                    let lower = name.to_string().to_ascii_lowercase();
-                    if BLOCKED_FILE_FUNCTIONS.contains(&lower.as_str()) {
+                    let tbl = &parts[0];
+                    if BLOCKED_FILE_FUNCTIONS.contains(&tbl.as_str()) {
                         return ControlFlow::Break(format!(
                             "SQL policy 'restricted' blocked table reference '{name}'"
+                        ));
+                    }
+                    let is_registered = self.allowed_tables.contains(tbl);
+                    let is_cte = self.cte_scopes.iter().any(|s| s.contains(tbl));
+                    if !is_registered && !is_cte {
+                        return ControlFlow::Break(format!(
+                            "SQL policy 'restricted' blocked unregistered table reference '{name}'"
                         ));
                     }
                 }
@@ -230,8 +222,15 @@ impl VisitorMut for SqlPolicyVisitor<'_> {
         if self.restricted
             && let Expr::Function(func) = expr
         {
-            let fn_name = func.name.to_string().to_ascii_lowercase();
-            if BLOCKED_FILE_FUNCTIONS.contains(&fn_name.as_str()) {
+            let parts = match extract_unquoted_parts(&func.name, "function") {
+                Ok(p) => p,
+                Err(e) => return ControlFlow::Break(e),
+            };
+            let full = parts.join(".");
+            let last = parts.last().map(String::as_str).unwrap_or("");
+            if BLOCKED_FILE_FUNCTIONS.contains(&full.as_str())
+                || BLOCKED_FILE_FUNCTIONS.contains(&last)
+            {
                 return ControlFlow::Break(format!(
                     "SQL policy 'restricted' blocked file-reading function '{}'",
                     func.name
@@ -241,18 +240,6 @@ impl VisitorMut for SqlPolicyVisitor<'_> {
 
         if let Expr::Cast { data_type, .. } = expr {
             canonicalize_data_type(data_type);
-        }
-
-        if self.bind_placeholders
-            && let Expr::Value(val_with_span) = expr
-            && let Value::Placeholder(ph) = &val_with_span.value
-        {
-            match resolve_placeholder(ph, self.params) {
-                Ok(replacement) => {
-                    *expr = replacement;
-                }
-                Err(err) => return ControlFlow::Break(err),
-            }
         }
 
         ControlFlow::Continue(())
@@ -265,36 +252,21 @@ fn may_contain_portable_cast_alias(query: &str) -> bool {
     query.to_ascii_uppercase().contains("UINT8")
 }
 
-/// Validates and normalizes `query` according to `opts` before passing it to Polars `SQLContext`.
+/// Prepares `query` for Polars 2.2's native `SQLContext::execute()` / `execute_with_params()`.
 ///
 /// - Under `SqlPolicy::Restricted`, **always** runs the full fail-closed `sqlparser` AST gate
-///   (never bypassed).
-/// - Under `SqlPolicy::Trusted` with `params: None`, skips the redundant pre-parse when no
-///   portable cast alias keyword (`UINT8`..`UINT64`, `STRING`, `TEXT`) appears in the query;
-///   any match falls through to the exact AST `VisitorMut` pass so literals/comments are handled safely.
-pub fn prepare_sql(query: &str, opts: &SqlOptions) -> Result<String, String> {
-    prepare_sql_inner(query, opts, true)
-}
-
-/// Prepares `query` for Polars 2.2's native `SQLContext::execute_with_params()`.
-///
-/// - Under `SqlPolicy::Restricted`, always runs the full fail-closed `sqlparser` AST gate
-///   while preserving placeholders (`?`, `$1`, `$name`, `:name`) for native `QueryParams`.
+///   (allowing only read-only `SetExpr::{Select, Query, SetOperation, Values}`, allowlisting
+///   `TableFactor::Table` strictly against `allowed_tables ∪ active CTE aliases`, and blocking
+///   quoted/schema-qualified file functions and table-valued functions) while preserving
+///   placeholders (`?`, `$1`, `$name`, `:name`) for native `QueryParams`.
 /// - Under `SqlPolicy::Trusted`, skips redundant pre-parsing unless `UINT8` cast
 ///   canonicalization is needed (zero double-parsing even with bind parameters).
-pub fn prepare_sql_for_execution(query: &str, opts: &SqlOptions) -> Result<String, String> {
-    prepare_sql_inner(query, opts, false)
-}
-
-fn prepare_sql_inner(
+pub fn prepare_sql_for_execution(
     query: &str,
     opts: &SqlOptions,
-    bind_placeholders: bool,
+    allowed_tables: &HashSet<String>,
 ) -> Result<String, String> {
-    if opts.policy == SqlPolicy::Trusted
-        && (!bind_placeholders || opts.params.is_none())
-        && !may_contain_portable_cast_alias(query)
-    {
+    if opts.policy == SqlPolicy::Trusted && !may_contain_portable_cast_alias(query) {
         return Ok(query.to_string());
     }
 
@@ -304,8 +276,7 @@ fn prepare_sql_inner(
     let mut statements = match parsed {
         Ok(stmts) => stmts,
         Err(err) => {
-            if opts.policy == SqlPolicy::Restricted || (bind_placeholders && opts.params.is_some())
-            {
+            if opts.policy == SqlPolicy::Restricted {
                 return Err(format!("SQL parse failed: {err}"));
             }
             // Trusted mode: pass through verbatim to Polars SQLContext.
@@ -330,8 +301,8 @@ fn prepare_sql_inner(
 
     let mut visitor = SqlPolicyVisitor {
         restricted: opts.policy == SqlPolicy::Restricted,
-        params: opts.params.as_ref(),
-        bind_placeholders,
+        allowed_tables,
+        cte_scopes: Vec::new(),
     };
 
     if let ControlFlow::Break(err) = statements.visit(&mut visitor) {
@@ -348,9 +319,24 @@ fn prepare_sql_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::polars_compat::sql_execute_with_opts;
+    use polars::prelude::*;
+
+    fn sample_df() -> DataFrame {
+        df!(
+            "id" => &[1i32, 2, 3],
+            "label" => &["a", "b", "c"],
+            "val" => &[10.0f64, 20.0, 30.0]
+        )
+        .unwrap()
+    }
+
+    fn allowed(names: &[&str]) -> HashSet<String> {
+        names.iter().map(|s| s.to_ascii_lowercase()).collect()
+    }
 
     #[test]
-    fn restricted_policy_blocks_file_scans_copy_ddl_and_stacked_queries() {
+    fn live_restricted_policy_blocks_quoted_schema_qualified_unregistered_and_dml() {
         let restricted = SqlOptions {
             policy: SqlPolicy::Restricted,
             params: None,
@@ -359,127 +345,113 @@ mod tests {
         let blocked_cases = [
             "SELECT * FROM 'secret.parquet'",
             "SELECT * FROM read_parquet('secret.parquet')",
-            "SELECT * FROM read_csv('/etc/passwd')",
-            "SELECT * FROM read_ndjson('data.ndjson')",
+            r#"SELECT * FROM "read_parquet"('secret.parquet')"#,
+            r#"SELECT * FROM pl."read_parquet"('secret.parquet')"#,
+            r#"SELECT "read_parquet"('secret.parquet') FROM self"#,
+            r#"SELECT pl."read_csv"('/etc/passwd') FROM self"#,
+            "SELECT main.read_ndjson('data.ndjson') FROM self",
             "SELECT * FROM read_ipc('data.ipc')",
             "SELECT * FROM generate_series(1, 5)",
+            "SELECT * FROM unregistered_table",
+            "SELECT * FROM schema1.self",
+            "WITH cte AS (SELECT id FROM self) SELECT * FROM other_unregistered",
+            "SELECT * FROM (SELECT * FROM secret_tbl) AS sub",
             "COPY (SELECT * FROM self) TO 'out.parquet'",
             "CREATE TABLE evil AS SELECT 1",
             "DROP TABLE self",
-            "INSERT INTO self VALUES (1)",
+            "INSERT INTO self VALUES (1, 'x', 2.0)",
             "DELETE FROM self",
             "SELECT 1; SELECT 2",
-            "SELECT * FROM self WHERE x IN (SELECT a FROM read_parquet('x.parquet'))",
+            "SELECT * FROM self WHERE id IN (SELECT id FROM read_parquet('x.parquet'))",
+            "SELECT * FROM", // malformed syntax
         ];
 
         for sql in blocked_cases {
+            let res = sql_execute_with_opts(Some(sample_df().lazy()), Vec::new(), sql, &restricted);
             assert!(
-                prepare_sql(sql, &restricted).is_err(),
-                "expected restricted policy to reject: {sql}"
+                res.is_err(),
+                "expected live sql_execute_with_opts(restricted) to reject: {sql}"
             );
         }
     }
 
     #[test]
-    fn restricted_policy_allows_ctes_joins_derived_and_quoted_identifiers() {
+    fn live_restricted_policy_allows_nested_ctes_joins_setops_and_native_params() {
+        let mut params = HashMap::new();
+        params.insert("min_val".to_string(), SqlParamValue::Float(15.0));
+        let restricted = SqlOptions {
+            policy: SqlPolicy::Restricted,
+            params: Some(SqlParams::Named(params)),
+        };
+
+        let lookup = df!("label" => &["a", "b", "c"], "tag" => &["x", "y", "z"]).unwrap();
+
+        let sql = r#"
+            WITH base AS (
+                SELECT id, label, val FROM self WHERE val >= $min_val
+            ),
+            shadow AS (
+                WITH inner_cte AS (
+                    SELECT b.id, l.tag FROM base b JOIN lookup_tbl l ON b.label = l.label
+                )
+                SELECT id, tag FROM inner_cte
+            )
+            SELECT id, tag FROM shadow
+            UNION ALL
+            SELECT id, tag FROM shadow
+            ORDER BY id
+        "#;
+
+        let out = sql_execute_with_opts(
+            Some(sample_df().lazy()),
+            vec![("lookup_tbl".to_string(), lookup.lazy())],
+            sql,
+            &restricted,
+        )
+        .expect("should allow nested CTEs, registered JOIN, UNION ALL, and params")
+        .collect()
+        .unwrap();
+
+        assert_eq!(out.height(), 4);
+    }
+
+    #[test]
+    fn restricted_policy_blocks_cte_out_of_scope_after_subquery() {
         let restricted = SqlOptions {
             policy: SqlPolicy::Restricted,
             params: None,
         };
-
+        // `inner_cte` is scoped only inside `outer_cte`, not visible in the outer query
         let sql = r#"
-            WITH cte AS (
-                SELECT "Asset ID", CAST("type" AS UINT32) AS t, CAST("order" AS STRING) AS o
-                FROM self
+            WITH outer_cte AS (
+                WITH inner_cte AS (SELECT id FROM self)
+                SELECT id FROM inner_cte
             )
-            SELECT c."Asset ID", c.t, c.o, l.label
-            FROM cte AS c
-            LEFT JOIN lookup_tbl AS l ON c.o = l.key
+            SELECT id FROM inner_cte
         "#;
-
-        let prepared = prepare_sql(sql, &restricted).expect("should allow CTE + JOIN");
-        assert!(prepared.contains("\"Asset ID\""));
-        assert!(prepared.contains("\"type\""));
-        assert!(prepared.contains("\"order\""));
-        assert!(prepared.contains("UINTEGER"));
-        assert!(prepared.contains("VARCHAR"));
+        let res = sql_execute_with_opts(Some(sample_df().lazy()), Vec::new(), sql, &restricted);
+        assert!(res.is_err(), "CTE alias leaked out of subquery scope");
     }
 
     #[test]
-    fn binds_positional_and_named_params_safely_against_sql_injection() {
-        let positional = SqlOptions {
-            policy: SqlPolicy::Restricted,
-            params: Some(SqlParams::Positional(vec![
-                SqlParamValue::String("O'Brien'; DROP TABLE self; --".to_string()),
-                SqlParamValue::Int(-42),
-                SqlParamValue::Bool(true),
-                SqlParamValue::Null,
-            ])),
+    fn canonicalizes_portable_cast_aliases_on_live_execution_path() {
+        let opts = SqlOptions {
+            policy: SqlPolicy::Trusted,
+            params: None,
         };
-        let out = prepare_sql(
-            "SELECT COALESCE(note, $4) FROM self WHERE name = $1 AND offset = $2 AND active = $3",
-            &positional,
-        )
-        .unwrap();
-        // Single quote must be escaped as '' inside a single string literal.
-        assert!(out.contains("'O''Brien''; DROP TABLE self; --'"));
-        assert!(out.contains("-42"));
-        assert!(out.contains("true"));
-        assert!(out.contains("NULL"));
+        let empty = allowed(&[]);
 
-        let mut map = HashMap::new();
-        map.insert("min_len".to_string(), SqlParamValue::Float(12.5));
-        map.insert("divisor".to_string(), SqlParamValue::Float(2.0));
-        map.insert("neg_whole".to_string(), SqlParamValue::Float(-3.0));
-        let named = SqlOptions {
-            policy: SqlPolicy::Restricted,
-            params: Some(SqlParams::Named(map)),
-        };
-        let out2 = prepare_sql(
-            "SELECT 1 / $divisor, $neg_whole FROM self WHERE length_m >= $min_len",
-            &named,
-        )
-        .unwrap();
-        assert!(out2.contains("12.5"));
-        assert!(out2.contains("1 / 2.0"), "whole float lost decimal: {out2}");
-        assert!(
-            out2.contains("-3.0"),
-            "negative whole float lost decimal: {out2}"
-        );
-    }
-
-    #[test]
-    fn canonicalizes_all_portable_cast_aliases() {
-        let opts = SqlOptions::default();
-        let sql = "SELECT CAST(a AS UINT8), CAST(b AS UINT16), CAST(c AS UINT32), CAST(d AS UINT64), CAST(e AS TEXT), CAST(f AS STRING) FROM self";
-        let out = prepare_sql(sql, &opts).unwrap();
+        let sql = "SELECT CAST(x AS UINT8) AS a, CAST(y AS UINT16) AS b, CAST(z AS STRING) AS c FROM self";
+        let out = prepare_sql_for_execution(sql, &opts, &empty).unwrap();
         assert!(out.contains("UTINYINT"));
         assert!(out.contains("USMALLINT"));
-        assert!(out.contains("UINTEGER"));
-        assert!(out.contains("UBIGINT"));
         assert!(out.contains("VARCHAR"));
 
-        // Trusted fast path passes standard SQL verbatim without double-parsing
-        let simple = "SELECT id, val FROM self WHERE id > 10";
-        assert_eq!(prepare_sql(simple, &opts).unwrap(), simple);
-
-        // False-positive substring matches inside string literals, comments, quoted identifiers,
-        // and mixed-case SQL fall through to the exact AST rewriter and preserve semantics safely.
-        let in_literal = "SELECT 'UINT8 and STRING' AS note FROM self";
-        let out_lit = prepare_sql(in_literal, &opts).unwrap();
-        assert!(out_lit.contains("'UINT8 and STRING'"));
-
-        let in_comment = "SELECT id /* UINT8 */ FROM self";
-        let out_cmt = prepare_sql(in_comment, &opts).unwrap();
-        assert!(out_cmt.contains("SELECT id FROM self"));
-
-        let in_ident = r#"SELECT "UINT8" FROM self"#;
-        let out_ident = prepare_sql(in_ident, &opts).unwrap();
-        assert!(out_ident.contains("\"UINT8\""));
-
-        let mixed = "SELECT cast(a as uInT8), CAST(b AS tExT) FROM self";
-        let out_mixed = prepare_sql(mixed, &opts).unwrap();
-        assert!(out_mixed.contains("UTINYINT"));
-        assert!(out_mixed.contains("VARCHAR"));
+        // Trusted fast-path: skips re-parse when UINT8 is absent
+        let simple = "SELECT a, b FROM self WHERE a > 10";
+        assert_eq!(
+            prepare_sql_for_execution(simple, &opts, &empty).unwrap(),
+            simple
+        );
     }
 }

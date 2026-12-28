@@ -1,6 +1,6 @@
 # Roadmap
 
-This document tracks shipped milestones (`0.1.x` → `0.3.0`) and planned work for `@cosmkiwi/bun-polars` and `@cosmkiwi/edge-spatial-wasm`. With `0.2.0`–`0.3.0` production hardening, exploratory/AI-native DX, profiling/contracts, streaming, spatial proximity indexes, pure-Rust regular-grid contours/zonal weights, GPU contour triangulation, and GeoParquet 1.1.0 metadata complete, the next milestones (`0.3.x`) focus on **cloud/sharded I/O, extended spatial/graph primitives, and Arrow interop**.
+This document tracks shipped milestones (`0.1.x` → `0.3.1`) and planned work for `@cosmkiwi/bun-polars` and `@cosmkiwi/edge-spatial-wasm`. With `0.2.0`–`0.3.1` production hardening, exploratory/AI-native DX, profiling/contracts, streaming, spatial proximity indexes, pure-Rust regular-grid contours/zonal weights, GPU contour triangulation, GeoParquet 1.1.0 metadata, and `.graph.bin` v1 formalization complete, the next milestones (`0.3.x` / `0.4.0`) focus on **cloud/sharded I/O, extended spatial/graph primitives, and Arrow interop**.
 
 ---
 
@@ -158,6 +158,16 @@ Performance pass driven directly by 60 FPS Web Worker telemetry on real 0.25° s
 - **GeoParquet 1.1.0 `geo` Metadata:** Opt-in `WriteParquetOptions.geo` on `df.writeParquet()` (auto-computing `bbox` & `geometry_types` in parallel when omitted) and `lf.sinkParquet()`, distinguishing omitted OGC:CRS84 vs explicit `crs: null` vs PROJJSON, plus footer-only `readGeoParquetMeta(path)`.
 - **Network & Snapping Hardening:** Enforced shared `MAX_GRAPH_NODES`, strict finite non-negative validation on edge lengths, custom shortest-path costs, and `snap_tolerance_m`, and replaced the legacy geographic snapping heuristic in `from_wkb_snapped()` with `proximity::search_envelopes()` (verified at high latitudes, poles, and `±180°`).
 - **Oracle Verification & Packaged Agent DX:** Added independent conservation/fuzz oracle tests (`gridPolygonWeights`, `GridContourPolygons.triangulate()`, `allocateLineToPolygons`), standalone `crates/edge-spatial-wasm/README.md`, and a bundled `skills/bun-polars/SKILL.md` validated in CI via `bun run docs:verify-skill`.
+
+---
+
+## `0.3.1` — Production-Trust Patch: Flow Conservation, SQL Hardening, `.graph.bin` v1 & Linux `glibc 2.35` (Shipped)
+
+- **Directed Flow Conservation & SCC Cycle Breaking (`NetworkGraph.accumulateFlow`):** Rejects undirected graphs and non-finite demands; replaces Kahn-only stopping in `CycleHandling::Break` with iterative Tarjan SCC + deterministic back-edge breaking so upstream demand entering cycles propagates cleanly into all downstream DAG branches with exact sink-total conservation.
+- **SQL Restricted Policy Hardening:** Unquotes identifiers (`ObjectNamePart::as_ident()`) to block quoted/schema-qualified file functions (`"read_parquet"(...)`, `pl."read_csv"(...)`), allowlists `TableFactor::Table` strictly against `registered_tables ∪ active CTE aliases`, recursively allowlists `SetExpr::{Select, Query, SetOperation, Values}`, and tests directly against live `sql_execute_with_opts()`.
+- **Formal `.graph.bin` (`CKGR` v1) Spec & Strict Parser:** Documented byte layout in `docs/graph-bin-spec.md`, tightened `from_csr_bytes()` to reject trailing bytes, unknown reserved `flags` bits, and non-monotonic `row_ptr`, and added a committed `golden-v1.graph.bin` fixture tested identically in native Bun and `@cosmkiwi/edge-spatial-wasm`.
+- **Linux `glibc 2.35` Floor, View Bounds & Spatial Guardrails:** Lowered Linux release builds to `ubuntu-22.04` / `ubuntu-22.04-arm` (`objdump -T` `GLIBC_2.35` ceiling check, `"libc": ["glibc"]`, clear `dlopen()` diagnostic); hardened `BinaryView`/`StringView` with negative indexing and `RangeError` bounds checks; rejected WKB trailing bytes & non-finite coordinates and added `|lat| > 90°` / `|lon| > 360°` geographic guardrails (preserving `[0, 360)` longitudes).
+- **Doc-Schema Parity:** Aligned `docs/spatial.md`, `docs/network-graphs.md`, and `docs/edge-wasm.md` with runtime output schemas and Dijkstra routing, locked by `doc-schema-parity.test.ts`.
 
 ---
 

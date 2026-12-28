@@ -26,7 +26,7 @@ interface ShortestPathJson {
 
 /**
  * Topological or spatially-snapped network graph backed by `cosmkiwi-spatial-core`.
- * Supports connected components, switch-aware tracing, flow accumulation, A* routing,
+ * Supports connected components, switch-aware tracing, flow accumulation, Dijkstra routing,
  * and compact binary CSR `.graph.bin` export for edge WASM runtimes.
  */
 export class NetworkGraph extends NativeHandle {
@@ -80,7 +80,10 @@ export class NetworkGraph extends NativeHandle {
     return DataFrame.fromHandle(checkHandle(h, "NetworkGraph.trace"));
   }
 
-  /** Accumulates per-edge demand downstream in reverse topological order. */
+  /**
+   * Accumulates per-edge demand downstream in topological order (requires `directed: true`).
+   * Returns `DataFrame` with columns `edge_idx`, `cumulative_<demandCol>`, `upstream_edge_count`.
+   */
   accumulateFlow(df: DataFrame, opts: AccumulateFlowOptions): DataFrame {
     const lib = getNativeLib();
     const payload = encodeJson(opts);
@@ -94,7 +97,7 @@ export class NetworkGraph extends NativeHandle {
   }
 
   /**
-   * Computes least-cost shortest path via A*, returning `null` if unreachable.
+   * Computes least-cost shortest path via Dijkstra, returning `null` if unreachable.
    * Optionally routes using a custom numeric `costCol` from `df` instead of edge `length_m`.
    */
   shortestPath(
