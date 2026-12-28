@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use geo::{Coord, Geometry, Point};
 use rstar::{AABB, RTree, RTreeObject};
 
-use crate::length::{CrsMode, geometry_length};
+use crate::length::{CrsMode, geometry_length, validate_geographic_geometry};
 use crate::proximity::{point_distance, search_envelopes};
 use crate::wkb_io::parse_wkb;
 
@@ -315,6 +315,9 @@ impl NetworkGraph {
                 continue;
             };
             let geom = parse_wkb(bytes)?;
+            if crs == CrsMode::Geographic {
+                validate_geographic_geometry(&geom)?;
+            }
             let endpoints = match &geom {
                 Geometry::LineString(ls) if ls.0.len() >= 2 => {
                     Some((*ls.0.first().unwrap(), *ls.0.last().unwrap()))
@@ -569,11 +572,30 @@ impl NetworkGraph {
     }
 
     /// Accumulates per-edge demand downstream in topological order (from extremities to outfalls).
+    ///
+    /// ### Flow-Conservation & Cycle-Breaking Contract
+    /// - Requires a directed graph (`self.directed == true`) and finite `demand_per_edge` values.
+    /// - At any branching (fan-out) node `u` with `k` outgoing DAG edges, incoming `node_demand[u]`
+    ///   is split evenly (`node_demand[u] / k`) across each outgoing edge before adding that edge's
+    ///   own local demand. Thus **total demand arriving at all sink nodes (`out_degree == 0`)
+    ///   equals `sum(demand_per_edge[e])` over all open edges** (exact sink-total conservation).
+    /// - Under `CycleHandling::Error`, any directed cycle (including self-loops) returns an error.
+    /// - Under `CycleHandling::Break`, computes strongly connected components (iterative Tarjan SCC)
+    ///   and deterministically breaks back-edges inside each cycle via iterative DFS starting from
+    ///   the lowest-ID entry node (preferring nodes with external incoming edges, traversing edges
+    ///   in ascending `edge_idx` order). Broken back-edges retain `cumulative_demand[ei] = own`
+    ///   and pre-credit their local demand into `e.to` so upstream demand entering a cycle flows
+    ///   through into all downstream DAG branches with zero silently dropped demand.
     pub fn accumulate_flow(
         &self,
         demand_per_edge: &[f64],
         cycle_handling: CycleHandling,
     ) -> Result<FlowResult, String> {
+        if !self.directed {
+            return Err(
+                "accumulateFlow requires a directed NetworkGraph (pass directed: true)".to_string(),
+            );
+        }
         if demand_per_edge.len() != self.edges.len() {
             return Err(format!(
                 "demand length ({}) != edge count ({})",
@@ -581,13 +603,164 @@ impl NetworkGraph {
                 self.edges.len()
             ));
         }
+        for (i, &d) in demand_per_edge.iter().enumerate() {
+            if !d.is_finite() {
+                return Err(format!(
+                    "invalid demand_per_edge at index {i}: {d} (must be finite)"
+                ));
+            }
+        }
 
         let n_nodes = self.num_nodes as usize;
-        let mut in_degree = vec![0usize; n_nodes];
-        let mut out_edges: Vec<Vec<usize>> = vec![Vec::new(); n_nodes];
+        let mut all_out: Vec<Vec<usize>> = vec![Vec::new(); n_nodes];
+        let mut has_self_loop = false;
+        let mut is_broken = vec![false; self.edges.len()];
 
         for (ei, e) in self.edges.iter().enumerate() {
             if !e.is_open {
+                continue;
+            }
+            if e.from == e.to {
+                has_self_loop = true;
+                is_broken[ei] = true;
+            } else {
+                all_out[e.from as usize].push(ei);
+            }
+        }
+
+        // Iterative Tarjan's SCC over open non-self-loop edges (safe for deep 100k+ node chains).
+        let mut index_counter = 0u32;
+        let mut indices = vec![u32::MAX; n_nodes];
+        let mut lowlink = vec![0u32; n_nodes];
+        let mut on_stack = vec![false; n_nodes];
+        let mut tarjan_stack: Vec<usize> = Vec::new();
+        let mut scc_id = vec![u32::MAX; n_nodes];
+        let mut sccs: Vec<Vec<usize>> = Vec::new();
+        let mut call_stack: Vec<(usize, usize)> = Vec::new();
+
+        for start in 0..n_nodes {
+            if indices[start] != u32::MAX {
+                continue;
+            }
+            indices[start] = index_counter;
+            lowlink[start] = index_counter;
+            index_counter += 1;
+            tarjan_stack.push(start);
+            on_stack[start] = true;
+            call_stack.push((start, 0));
+
+            while let Some((u, next_i)) = call_stack.last_mut() {
+                let u_node = *u;
+                if *next_i < all_out[u_node].len() {
+                    let ei = all_out[u_node][*next_i];
+                    *next_i += 1;
+                    let v = self.edges[ei].to as usize;
+                    if indices[v] == u32::MAX {
+                        indices[v] = index_counter;
+                        lowlink[v] = index_counter;
+                        index_counter += 1;
+                        tarjan_stack.push(v);
+                        on_stack[v] = true;
+                        call_stack.push((v, 0));
+                    } else if on_stack[v] {
+                        lowlink[u_node] = lowlink[u_node].min(indices[v]);
+                    }
+                } else {
+                    call_stack.pop();
+                    if let Some(&(parent, _)) = call_stack.last() {
+                        lowlink[parent] = lowlink[parent].min(lowlink[u_node]);
+                    }
+                    if lowlink[u_node] == indices[u_node] {
+                        let cid = sccs.len() as u32;
+                        let mut comp = Vec::new();
+                        while let Some(w) = tarjan_stack.pop() {
+                            on_stack[w] = false;
+                            scc_id[w] = cid;
+                            comp.push(w);
+                            if w == u_node {
+                                break;
+                            }
+                        }
+                        sccs.push(comp);
+                    }
+                }
+            }
+        }
+
+        let has_nontrivial_scc = sccs.iter().any(|c| c.len() > 1);
+        if (has_self_loop || has_nontrivial_scc) && cycle_handling == CycleHandling::Error {
+            return Err("network graph contains a cycle".to_string());
+        }
+
+        // For CycleHandling::Break, deterministically break intra-SCC back-edges via iterative DFS.
+        if has_nontrivial_scc {
+            let mut has_ext_in = vec![false; n_nodes];
+            for e in &self.edges {
+                if e.is_open && e.from != e.to && scc_id[e.from as usize] != scc_id[e.to as usize] {
+                    has_ext_in[e.to as usize] = true;
+                }
+            }
+
+            let mut color = vec![0u8; n_nodes]; // 0 = unvisited, 1 = active (on DFS stack), 2 = done
+            let mut dfs_stack: Vec<(usize, usize)> = Vec::new();
+
+            for (cid_usize, comp) in sccs.iter().enumerate() {
+                if comp.len() <= 1 {
+                    continue;
+                }
+                let cid = cid_usize as u32;
+                let mut ordered = comp.clone();
+                // Deterministic root order: nodes with external upstream inflows first, then lowest node ID.
+                ordered.sort_unstable_by_key(|&u| (!has_ext_in[u], u));
+
+                for &root in &ordered {
+                    if color[root] != 0 {
+                        continue;
+                    }
+                    color[root] = 1;
+                    dfs_stack.push((root, 0));
+
+                    while let Some((u, next_i)) = dfs_stack.last_mut() {
+                        let u_node = *u;
+                        if *next_i < all_out[u_node].len() {
+                            let ei = all_out[u_node][*next_i];
+                            *next_i += 1;
+                            let v = self.edges[ei].to as usize;
+                            if scc_id[v] != cid {
+                                continue;
+                            }
+                            if color[v] == 1 {
+                                // Back-edge closing a cycle inside this SCC -> break it.
+                                is_broken[ei] = true;
+                            } else if color[v] == 0 {
+                                color[v] = 1;
+                                dfs_stack.push((v, 0));
+                            }
+                        } else {
+                            color[u_node] = 2;
+                            dfs_stack.pop();
+                        }
+                    }
+                }
+            }
+        }
+
+        // Build the resulting acyclic DAG and pre-credit broken back-edges into their target nodes
+        // so zero local demand is dropped when a cycle is broken.
+        let mut in_degree = vec![0usize; n_nodes];
+        let mut out_edges: Vec<Vec<usize>> = vec![Vec::new(); n_nodes];
+        let mut node_demand = vec![0.0f64; n_nodes];
+        let mut node_upstream_edges = vec![0u32; n_nodes];
+        let mut cumulative_demand = vec![0.0f64; self.edges.len()];
+        let mut upstream_edge_count = vec![0u32; self.edges.len()];
+
+        for (ei, e) in self.edges.iter().enumerate() {
+            if !e.is_open {
+                continue;
+            }
+            if is_broken[ei] {
+                cumulative_demand[ei] = demand_per_edge[ei];
+                node_demand[e.to as usize] += demand_per_edge[ei];
                 continue;
             }
             out_edges[e.from as usize].push(ei);
@@ -601,14 +774,7 @@ impl NetworkGraph {
             }
         }
 
-        let mut node_demand = vec![0.0f64; n_nodes];
-        let mut node_upstream_edges = vec![0u32; n_nodes];
-        let mut cumulative_demand = vec![0.0f64; self.edges.len()];
-        let mut upstream_edge_count = vec![0u32; self.edges.len()];
-        let mut visited_nodes = 0usize;
-
         while let Some(u) = queue.pop_front() {
-            visited_nodes += 1;
             let outgoing = &out_edges[u];
             if outgoing.is_empty() {
                 continue;
@@ -631,17 +797,6 @@ impl NetworkGraph {
                 if in_degree[v] == 0 {
                     queue.push_back(v);
                 }
-            }
-        }
-
-        if visited_nodes < n_nodes && cycle_handling == CycleHandling::Error {
-            return Err("network graph contains a cycle".to_string());
-        }
-
-        // For Break mode, assign own demand to any unvisited edges participating in cycles.
-        for (ei, e) in self.edges.iter().enumerate() {
-            if e.is_open && cumulative_demand[ei] == 0.0 && demand_per_edge[ei] != 0.0 {
-                cumulative_demand[ei] = demand_per_edge[ei];
             }
         }
 
@@ -859,6 +1014,12 @@ impl NetworkGraph {
             return Err(format!("unsupported CSR version: {version}"));
         }
         let flags = u16::from_le_bytes(bytes[6..8].try_into().unwrap());
+        let known_flags = CSR_FLAG_DIRECTED | CSR_FLAG_EDGE_IDS;
+        if (flags & !known_flags) != 0 {
+            return Err(format!(
+                "unsupported CSR reserved flags: 0x{flags:04x} (known mask: 0x{known_flags:04x})"
+            ));
+        }
         let directed = (flags & CSR_FLAG_DIRECTED) != 0;
         let has_edge_ids = (flags & CSR_FLAG_EDGE_IDS) != 0;
         let num_nodes = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
@@ -886,9 +1047,9 @@ impl NetworkGraph {
             .checked_add(row_ptr_bytes)
             .and_then(|v| v.checked_add(edge_bytes))
             .ok_or_else(|| "CSR payload size overflow".to_string())?;
-        if bytes.len() < expected_len {
+        if bytes.len() != expected_len {
             return Err(format!(
-                "truncated CSR buffer: expected at least {expected_len} bytes, got {}",
+                "invalid CSR buffer length: expected exactly {expected_len} bytes, got {}",
                 bytes.len()
             ));
         }
@@ -901,6 +1062,14 @@ impl NetworkGraph {
         }
         if row_ptr[0] != 0 || row_ptr[n_nodes] as usize != num_edges {
             return Err("corrupt CSR row_ptr endpoints".to_string());
+        }
+        for w in row_ptr.windows(2) {
+            if w[0] > w[1] {
+                return Err(format!(
+                    "corrupt CSR row_ptr: non-monotonic ({} > {})",
+                    w[0], w[1]
+                ));
+            }
         }
 
         let mut col_idx = Vec::with_capacity(num_edges);
@@ -1329,5 +1498,131 @@ mod tests {
         )
         .unwrap();
         assert_eq!(g_am_we.edges[1].to, g_am_we.edges[0].from);
+    }
+
+    #[test]
+    fn accumulate_flow_rejects_undirected_and_non_finite_demand() {
+        let undir = NetworkGraph::from_edges(&[0, 1], &[1, 2], &[10.0, 10.0], None, false).unwrap();
+        let err = undir
+            .accumulate_flow(&[1.0, 2.0], CycleHandling::Break)
+            .unwrap_err();
+        assert!(err.contains("directed"));
+
+        let dir = NetworkGraph::from_edges(&[0, 1], &[1, 2], &[10.0, 10.0], None, true).unwrap();
+        assert!(
+            dir.accumulate_flow(&[f64::NAN, 1.0], CycleHandling::Break)
+                .is_err()
+        );
+        assert!(
+            dir.accumulate_flow(&[1.0, f64::INFINITY], CycleHandling::Break)
+                .is_err()
+        );
+        assert!(
+            dir.accumulate_flow(&[1.0, f64::NEG_INFINITY], CycleHandling::Break)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn accumulate_flow_scc_cycle_breaking_conserves_and_propagates_downstream() {
+        // 1. Upstream branch (0->1) -> cycle (1->2->3->1) -> two downstream branches (2->4, 3->5)
+        // Edge 0: 0->1 (demand 10)
+        // Edge 1: 1->2 (demand 2)
+        // Edge 2: 2->3 (demand 3)
+        // Edge 3: 3->1 (demand 4)  <-- back-edge broken; pre-credits 4 into node 1
+        // Edge 4: 2->4 (demand 5)  <-- sink 4
+        // Edge 5: 3->5 (demand 6)  <-- sink 5
+        // Total injected demand = 10 + 2 + 3 + 4 + 5 + 6 = 30.0
+        let net = NetworkGraph::from_edges(
+            &[0, 1, 2, 3, 2, 3],
+            &[1, 2, 3, 1, 4, 5],
+            &[1.0; 6],
+            None,
+            true,
+        )
+        .unwrap();
+        let demand = [10.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+
+        // CycleHandling::Error must reject
+        assert!(net.accumulate_flow(&demand, CycleHandling::Error).is_err());
+
+        // CycleHandling::Break must propagate ALL upstream + cycle demand to sinks 4 and 5
+        let flow = net.accumulate_flow(&demand, CycleHandling::Break).unwrap();
+        let flow2 = net.accumulate_flow(&demand, CycleHandling::Break).unwrap();
+        assert_eq!(flow.cumulative_demand, flow2.cumulative_demand);
+        assert_eq!(flow.upstream_edge_count, flow2.upstream_edge_count);
+
+        // Node 1 receives 10 (from edge 0) + 4 (pre-credited from broken edge 3) = 14
+        // Edge 1 (1->2) carries 14 + 2 = 16
+        // Node 2 splits 16 evenly across edge 2 (2->3) and edge 4 (2->4): 8 each
+        // Edge 4 (sink 4) carries 8 + 5 = 13
+        // Edge 2 (2->3) carries 8 + 3 = 11 -> Edge 5 (sink 5) carries 11 + 6 = 17
+        // Sink total = 13 + 17 = 30.0 == exact total injected demand!
+        assert!((flow.cumulative_demand[0] - 10.0).abs() < 1e-12);
+        assert!((flow.cumulative_demand[1] - 16.0).abs() < 1e-12);
+        assert!((flow.cumulative_demand[2] - 11.0).abs() < 1e-12);
+        assert!((flow.cumulative_demand[3] - 4.0).abs() < 1e-12);
+        assert!((flow.cumulative_demand[4] - 13.0).abs() < 1e-12);
+        assert!((flow.cumulative_demand[5] - 17.0).abs() < 1e-12);
+        assert!((flow.cumulative_demand[4] + flow.cumulative_demand[5] - 30.0).abs() < 1e-12);
+
+        // 2. Self-loop + downstream edge: 0->0 (demand 7), 0->1 (demand 3)
+        let self_loop =
+            NetworkGraph::from_edges(&[0, 0], &[0, 1], &[1.0, 1.0], None, true).unwrap();
+        assert!(
+            self_loop
+                .accumulate_flow(&[7.0, 3.0], CycleHandling::Error)
+                .is_err()
+        );
+        let sl_flow = self_loop
+            .accumulate_flow(&[7.0, 3.0], CycleHandling::Break)
+            .unwrap();
+        assert!((sl_flow.cumulative_demand[0] - 7.0).abs() < 1e-12);
+        assert!((sl_flow.cumulative_demand[1] - 10.0).abs() < 1e-12);
+
+        // 3. Multiple interconnected cycles (figure-8: 0->1->0 and 1->2->1) + outfall 2->3 + disconnected DAG 10->11
+        let multi = NetworkGraph::from_edges(
+            &[0, 1, 1, 2, 2, 10],
+            &[1, 0, 2, 1, 3, 11],
+            &[1.0; 6],
+            None,
+            true,
+        )
+        .unwrap();
+        let m_demand = [1.0, 2.0, 3.0, 4.0, 5.0, 9.0];
+        let m_flow = multi
+            .accumulate_flow(&m_demand, CycleHandling::Break)
+            .unwrap();
+        // Outfall edge 4 (2->3) must receive all 1+2+3+4+5 = 15.0; disconnected edge 5 (10->11) = 9.0
+        assert!((m_flow.cumulative_demand[4] - 15.0).abs() < 1e-12);
+        assert!((m_flow.cumulative_demand[5] - 9.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn csr_strict_parser_rejects_trailing_bytes_reserved_flags_and_non_monotonic_row_ptr() {
+        let net = NetworkGraph::from_edges(&[0, 1], &[1, 2], &[10.0, 20.0], None, true).unwrap();
+        let valid = net.to_csr_bytes();
+        assert!(NetworkGraph::from_csr_bytes(&valid).is_ok());
+
+        // 1. Trailing byte must be rejected
+        let mut with_trailing = valid.clone();
+        with_trailing.push(0x00);
+        let err = NetworkGraph::from_csr_bytes(&with_trailing).unwrap_err();
+        assert!(err.contains("expected exactly"));
+
+        // 2. Unknown reserved flag bit (bit 2 = 0x0004) must be rejected
+        let mut bad_flags = valid.clone();
+        let f = u16::from_le_bytes(bad_flags[6..8].try_into().unwrap()) | 0x0004;
+        bad_flags[6..8].copy_from_slice(&f.to_le_bytes());
+        let err = NetworkGraph::from_csr_bytes(&bad_flags).unwrap_err();
+        assert!(err.contains("reserved flags"));
+
+        // 3. Non-monotonic row_ptr ([0, 2, 1, 2]) must be rejected upfront
+        let mut bad_rp = valid.clone();
+        // row_ptr starts at offset 16: u32[4] for 3 nodes -> [0, 1, 2, 2]
+        bad_rp[20..24].copy_from_slice(&2u32.to_le_bytes());
+        bad_rp[24..28].copy_from_slice(&1u32.to_le_bytes());
+        let err = NetworkGraph::from_csr_bytes(&bad_rp).unwrap_err();
+        assert!(err.contains("non-monotonic"));
     }
 }

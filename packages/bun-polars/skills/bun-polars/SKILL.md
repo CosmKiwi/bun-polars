@@ -7,7 +7,7 @@ description: >-
   wasm32 spatial & .graph.bin CSR engine for browsers and Cloudflare Workers).
 ---
 
-# `@cosmkiwi/bun-polars` v0.3.0 & `@cosmkiwi/edge-spatial-wasm`
+# `@cosmkiwi/bun-polars` v0.3.1 & `@cosmkiwi/edge-spatial-wasm`
 
 Native Rust Polars 2.x SQL / `LazyFrame`, geospatial (`rstar` R-Tree, `geo` clipping, `earcut` triangulation), regular-grid contours & zonal weights, GeoParquet 1.1.0 metadata, and network connectivity (native CSR + `.graph.bin`) engine for Bun (`bun:ffi`, Bun >= 1.2) and Edge/Browser runtimes (`@cosmkiwi/edge-spatial-wasm`, single-threaded `wasm32`).
 

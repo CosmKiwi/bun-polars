@@ -14,7 +14,7 @@ bun add @cosmkiwi/edge-spatial-wasm
 
 ## 1. Interactive Network Tracing from `.graph.bin`
 
-Load a `.graph.bin` artifact exported by `NetworkGraph.toCsr()` (e.g. from Cloudflare R2 or static assets) and run live outage tracing, connected components, or A* routing in ~1 ms for 100k edges:
+Load a `.graph.bin` artifact exported by `NetworkGraph.toCsr()` (e.g. from Cloudflare R2 or static assets) in `~1.4 ms` for 100k edges, and run live outage tracing (`~21 ms` full-graph 100k-edge Dijkstra trace; faster for bounded subgraphs), connected components, or Dijkstra shortest-path routing:
 
 ```ts
 import init, { NetworkGraph } from "@cosmkiwi/edge-spatial-wasm";
@@ -44,7 +44,7 @@ try {
     isIsolated: boolean[];
   };
 
-  // Least-cost A* shortest path
+  // Least-cost Dijkstra shortest path
   const path = JSON.parse(graph.shortestPathJson(42, 99)) as {
     found: boolean;
     nodeIds: number[];

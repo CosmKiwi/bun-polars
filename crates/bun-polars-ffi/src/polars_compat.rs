@@ -621,7 +621,14 @@ pub fn sql_execute_with_opts(
     query: &str,
     opts: &crate::sql_policy::SqlOptions,
 ) -> Result<LazyFrame, String> {
-    let prepared = crate::sql_policy::prepare_sql_for_execution(query, opts)?;
+    let mut allowed_tables = std::collections::HashSet::with_capacity(named_tables.len() + 1);
+    if self_lf.is_some() {
+        allowed_tables.insert("self".to_string());
+    }
+    for (name, _) in &named_tables {
+        allowed_tables.insert(name.to_ascii_lowercase());
+    }
+    let prepared = crate::sql_policy::prepare_sql_for_execution(query, opts, &allowed_tables)?;
     let mut ctx = SQLContext::new();
     if opts.policy == crate::sql_policy::SqlPolicy::Restricted {
         ctx = ctx.with_file_reads(false).with_file_writes(false);

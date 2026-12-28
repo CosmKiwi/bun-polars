@@ -518,7 +518,7 @@ impl WasmNetworkGraph {
         serde_json::to_string(&payload).map_err(|e| to_js_err(e.to_string()))
     }
 
-    /// Computes least-cost shortest path via A* and returns JSON `{ found, nodeIds, edgeIndices, totalCost }`.
+    /// Computes least-cost shortest path via Dijkstra and returns JSON `{ found, nodeIds, edgeIndices, totalCost }`.
     #[wasm_bindgen(js_name = shortestPathJson)]
     pub fn shortest_path_json(&self, from_node: u32, to_node: u32) -> Result<String, JsValue> {
         let payload = match self.inner.shortest_path(from_node, to_node) {
@@ -963,6 +963,23 @@ mod tests {
 
         let sp_json = wasm_net.shortest_path_json(0, 2).unwrap();
         assert!(sp_json.contains("\"found\":true"));
+        assert!(sp_json.contains("\"totalCost\":30.0"));
+    }
+
+    #[test]
+    fn golden_v1_graph_bin_fixture_matches_spec() {
+        const GOLDEN: &[u8] =
+            include_bytes!("../../../packages/bun-polars/test/fixtures/golden-v1.graph.bin");
+        let wasm_net = WasmNetworkGraph::from_bytes(GOLDEN).unwrap();
+        assert_eq!(wasm_net.num_nodes(), 4);
+        assert_eq!(wasm_net.num_edges(), 3);
+        // Edge 1 (0->1) and Edge 2 (1->2) are open; Edge 0 (2->3) is closed
+        let reachable = wasm_net
+            .trace_reachable_edge_ids(&[0], "downstream", None, None)
+            .unwrap();
+        assert_eq!(reachable, vec![1, 2]);
+        let sp_json = wasm_net.shortest_path_json(0, 2).unwrap();
+        assert!(sp_json.contains("\"edgeIndices\":[1,2]"));
         assert!(sp_json.contains("\"totalCost\":30.0"));
     }
 }

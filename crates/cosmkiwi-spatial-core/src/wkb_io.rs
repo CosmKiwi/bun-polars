@@ -78,6 +78,11 @@ impl<'a> Cursor<'a> {
     fn read_coord(&mut self, le: bool, extra_dims: usize) -> Result<Coord<f64>, String> {
         let x = self.read_f64(le)?;
         let y = self.read_f64(le)?;
+        if !x.is_finite() || !y.is_finite() {
+            return Err(format!(
+                "WKB coordinate contains non-finite value ({x}, {y})"
+            ));
+        }
         for _ in 0..extra_dims {
             let _ = self.read_f64(le)?;
         }
@@ -220,9 +225,17 @@ impl<'a> Cursor<'a> {
 }
 
 /// Parses ISO WKB or PostGIS EWKB bytes into a 2D `geo::Geometry<f64>`.
+/// Rejects trailing unread bytes and non-finite (`NaN`/`±Infinity`) coordinates.
 pub fn parse_wkb(bytes: &[u8]) -> Result<Geometry<f64>, String> {
     let mut cursor = Cursor::new(bytes);
-    cursor.read_geometry(0)
+    let geom = cursor.read_geometry(0)?;
+    if cursor.remaining() != 0 {
+        return Err(format!(
+            "trailing unread bytes in WKB payload ({} extra byte(s))",
+            cursor.remaining()
+        ));
+    }
+    Ok(geom)
 }
 
 fn write_coord(buf: &mut Vec<u8>, c: Coord<f64>) {
@@ -414,5 +427,27 @@ mod tests {
                 let _ = parse_wkb(&bytes);
             }
         }
+    }
+
+    #[test]
+    fn rejects_trailing_bytes_and_non_finite_coordinates() {
+        let valid_pt = encode_wkb(&Geometry::Point(Point::new(174.77, -41.29)));
+        assert!(parse_wkb(&valid_pt).is_ok());
+
+        // Trailing extra byte rejected
+        let mut with_trailing = valid_pt.clone();
+        with_trailing.push(0x42);
+        let err = parse_wkb(&with_trailing).unwrap_err();
+        assert!(err.contains("trailing"));
+
+        // NaN coordinate rejected
+        let mut nan_pt = valid_pt.clone();
+        nan_pt[5..13].copy_from_slice(&f64::NAN.to_le_bytes());
+        assert!(parse_wkb(&nan_pt).unwrap_err().contains("non-finite"));
+
+        // Infinity coordinate rejected
+        let mut inf_pt = valid_pt;
+        inf_pt[13..21].copy_from_slice(&f64::INFINITY.to_le_bytes());
+        assert!(parse_wkb(&inf_pt).unwrap_err().contains("non-finite"));
     }
 }

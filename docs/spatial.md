@@ -88,15 +88,15 @@ $$\sum L_{\text{allocated}} + L_{\text{unallocated}} = L_{\text{original}}$$
 // Mode 1: "weights" — compact 1:N allocation table (no clipped WKB emitted)
 using weights = lines.allocateLineToPolygons(idx, {
   geomCol: "geom_wkb",
-  mode: "weights",              // "weights" | "clipped"
+  mode: "weights",              // "weights" | "clipped" | "dominant"
   boundaryMode: "split",        // "split" | "first" | "allow_overlap"
-  includeUnallocated: true,     // emit remainder outside all polygons as polygon_id = null
+  includeUnallocated: true,     // emit remainder outside all polygons as poly_id = null
   crsMode: "projected",         // "geographic" | "projected"
 });
 
-// Output columns:
-// parent_row_idx (UInt32), polygon_id (String | null),
-// allocated_length_m (Float64), weight (Float64), total_length_m (Float64)
+// Output columns ("weights" mode):
+// row_idx (UInt32), poly_id (String | null),
+// allocated_m (Float64), share (Float64)
 ```
 
 ```ts
@@ -108,6 +108,22 @@ using clipped = lines.allocateLineToPolygons(idx, {
   preserveParentColumns: true,
   crsMode: "projected",
 });
+
+// Appended columns ("clipped" mode):
+// row_idx (UInt32), poly_id (String | null),
+// clipped_length_m (Float64), share (Float64), clipped_geom (Binary | null)
+```
+
+```ts
+// Mode 3: "dominant" — 1:1 winning polygon per input row (deterministic lexicographical tie-break)
+using dominant = lines.allocateLineToPolygons(idx, {
+  geomCol: "geom_wkb",
+  mode: "dominant",
+  crsMode: "projected",
+});
+
+// Output columns ("dominant" mode, 1:1 with input rows):
+// row_idx (UInt32), poly_id (String | null), allocated_m (Float64), share (Float64)
 ```
 
 ### Boundary overlap modes

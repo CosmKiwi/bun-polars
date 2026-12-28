@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
 import { DataFrame, NetworkGraph, liveHandleCount } from "../../src/index";
 import { wkbLineString } from "./wkb-helper";
 
@@ -134,5 +136,31 @@ describe("Spatial engine: NetworkGraph connectivity, tracing, flow, A*, and CSR"
     }
 
     expect(liveHandleCount()).toBe(baseline);
+  });
+
+  test("golden-v1.graph.bin fixture round-trips byte-identically and enforces strict CKGR v1", () => {
+    const baseline = liveHandleCount();
+    const fixturePath = path.resolve(import.meta.dir, "../fixtures/golden-v1.graph.bin");
+    const golden = new Uint8Array(fs.readFileSync(fixturePath));
+
+    {
+      using net = NetworkGraph.fromCsr(golden);
+      expect(net.toCsr()).toEqual(golden);
+
+      using tr = net.trace({ seeds: [0], direction: "downstream" });
+      expect(tr.rows().map((r) => r.is_reachable)).toEqual([false, true, true]);
+
+      const sp = net.shortestPath(0, 2);
+      expect(sp).not.toBeNull();
+      expect(sp!.edgeIndices).toEqual([1, 2]);
+      expect(sp!.totalCost).toBeCloseTo(30.0, 6);
+
+      // Trailing byte rejected
+      const withTrailing = new Uint8Array(golden.byteLength + 1);
+      withTrailing.set(golden);
+      expect(() => NetworkGraph.fromCsr(withTrailing)).toThrow(/expected exactly/);
+    }
+
+    expect(liveHandleCount()).toBeLessThanOrEqual(baseline);
   });
 });

@@ -387,6 +387,9 @@ impl PointIndex {
                 "maxDistanceMeters must be finite and >= 0 (got {max_d})"
             ));
         }
+        if crs == CrsMode::Geographic {
+            crate::length::validate_geographic_coords_batch(xs, ys, validity)?;
+        }
 
         let pairs: Vec<(Option<String>, Option<f64>)> = par::map_indices(xs.len(), |i| {
             if validity.is_some_and(|v| v[i] == 0) {
@@ -428,6 +431,9 @@ impl PointIndex {
             return Err(format!(
                 "radiusMeters must be finite and >= 0 (got {radius_meters})"
             ));
+        }
+        if crs == CrsMode::Geographic {
+            crate::length::validate_geographic_coords_batch(xs, ys, validity)?;
         }
 
         let per_query: Vec<Vec<(usize, f64)>> = par::map_indices(xs.len(), |i| {
