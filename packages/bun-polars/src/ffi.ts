@@ -496,6 +496,10 @@ const FFI_SYMBOLS = {
     args: [FFIType.u64, FFIType.ptr, FFIType.u64],
     returns: FFIType.u64,
   },
+  bp_read_geoparquet_meta: {
+    args: [FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.ptr],
+    returns: FFIType.i32,
+  },
 } as const;
 
 type NativeLib = ReturnType<typeof dlopen<typeof FFI_SYMBOLS>>;

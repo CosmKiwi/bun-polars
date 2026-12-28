@@ -36,6 +36,48 @@ export interface CsvOptions {
   nRows?: number;
 }
 
+/** Opt-in GeoParquet 1.1.0 `geo` file-level metadata options for `writeParquet()` and `sinkParquet()`. */
+export interface GeoParquetWriteOptions {
+  /** Primary Binary WKB geometry column name (e.g. `"geom"` or `"geom_wkb"`). */
+  column: string;
+  /**
+   * Optional PROJJSON CRS object, or `null` for an unknown/local CRS.
+   * When omitted, `crs` is omitted from the GeoParquet 1.1.0 metadata (defaulting to OGC:CRS84).
+   */
+  crs?: Record<string, unknown> | null;
+  /**
+   * Optional explicit GeoParquet 1.1.0 `geometry_types` (e.g. `["Polygon", "MultiPolygon"]`).
+   * On `df.writeParquet()`, automatically computed in parallel from the WKB column when omitted.
+   * On streaming `lf.sinkParquet()`, defaults to `[]` (any geometry type per GeoParquet 1.1.0) when omitted.
+   */
+  geometryTypes?: string[];
+  /**
+   * Optional explicit `[minX, minY, maxX, maxY]` bounding box.
+   * On `df.writeParquet()`, automatically computed in parallel from the WKB column when omitted.
+   */
+  bbox?: readonly [number, number, number, number];
+  /** Optional edge interpretation (`"planar"` or `"spherical"`). */
+  edges?: "planar" | "spherical";
+}
+
+/** Per-column metadata inside a GeoParquet 1.1.0 `geo` footer object. */
+export interface GeoParquetColumnMeta {
+  encoding: string;
+  geometry_types: string[];
+  bbox?: number[];
+  crs?: Record<string, unknown> | null;
+  edges?: "planar" | "spherical" | string;
+  [key: string]: unknown;
+}
+
+/** Parsed GeoParquet 1.1.0 file-level `"geo"` metadata returned by `readGeoParquetMeta()`. */
+export interface GeoParquetMetadata {
+  version: string;
+  primary_column: string;
+  columns: Record<string, GeoParquetColumnMeta>;
+  [key: string]: unknown;
+}
+
 export interface WriteParquetOptions {
   compression?: "zstd" | "snappy" | "gzip" | "uncompressed" | "lz4";
   compressionLevel?: number;
@@ -43,6 +85,8 @@ export interface WriteParquetOptions {
   rowGroupSize?: number;
   /** Target uncompressed data page size in bytes (Polars default: `1_048_576` = 1 MB). */
   dataPageSize?: number;
+  /** Opt-in GeoParquet 1.1.0 `geo` file-level metadata (plain Parquet stays untouched when omitted). */
+  geo?: GeoParquetWriteOptions;
 }
 
 export type CollectEngine = "auto" | "streaming" | "in-memory";

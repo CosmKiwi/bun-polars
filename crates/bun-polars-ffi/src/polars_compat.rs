@@ -12,6 +12,8 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::thread::JoinHandle;
 
+use cosmkiwi_spatial_core::geom_prep::wkb_column_geoparquet_summary;
+use polars::io::parquet::write::KeyValueMetadata;
 use polars::polars_utils::compression::{GzipLevel, ZstdLevel};
 use polars::prelude::*;
 use polars::sql::{QueryParams, SQLContext};
@@ -45,6 +47,26 @@ pub struct CsvOpts {
     pub n_rows: Option<usize>,
 }
 
+fn deserialize_optional_nullable_json<'de, D>(
+    deserializer: D,
+) -> Result<Option<serde_json::Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Some(serde_json::Value::deserialize(deserializer)?))
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeoParquetWriteOpts {
+    pub column: String,
+    #[serde(default, deserialize_with = "deserialize_optional_nullable_json")]
+    pub crs: Option<serde_json::Value>,
+    pub geometry_types: Option<Vec<String>>,
+    pub bbox: Option<[f64; 4]>,
+    pub edges: Option<String>,
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WriteParquetOpts {
@@ -52,6 +74,97 @@ pub struct WriteParquetOpts {
     pub compression_level: Option<i32>,
     pub row_group_size: Option<usize>,
     pub data_page_size: Option<usize>,
+    pub geo: Option<GeoParquetWriteOpts>,
+}
+
+fn build_geoparquet_kv(
+    geo: &GeoParquetWriteOpts,
+    df_opt: Option<&DataFrame>,
+) -> Result<KeyValueMetadata, String> {
+    if geo.column.trim().is_empty() {
+        return Err("geo.column must be a non-empty column name".to_string());
+    }
+    if let Some(b) = geo.bbox
+        && (!b.iter().all(|v| v.is_finite()) || b[0] > b[2] || b[1] > b[3])
+    {
+        return Err(format!(
+            "invalid geo.bbox {:?}: expected finite [minX, minY, maxX, maxY]",
+            b
+        ));
+    }
+    if let Some(edges) = &geo.edges
+        && edges != "planar"
+        && edges != "spherical"
+    {
+        return Err(format!(
+            "invalid geo.edges '{edges}' (expected 'planar' or 'spherical')"
+        ));
+    }
+
+    let (auto_bbox, auto_types) = if let Some(df) = df_opt {
+        let col = df
+            .column(&geo.column)
+            .map_err(|e| format!("geo.column '{}' not found in DataFrame: {e}", geo.column))?;
+        let series = col.as_materialized_series().rechunk();
+        let ca = series
+            .binary()
+            .map_err(|e| format!("geo.column '{}' must be Binary WKB: {e}", geo.column))?;
+        if geo.bbox.is_none() || geo.geometry_types.is_none() {
+            let slices: Vec<Option<&[u8]>> = ca.iter().collect();
+            wkb_column_geoparquet_summary(&slices)?
+        } else {
+            (None, Vec::new())
+        }
+    } else {
+        (None, Vec::new())
+    };
+
+    let final_bbox = geo.bbox.or(auto_bbox);
+    let final_types = geo.geometry_types.clone().unwrap_or(auto_types);
+
+    let mut col_obj = serde_json::Map::new();
+    col_obj.insert("encoding".to_string(), serde_json::json!("WKB"));
+    col_obj.insert("geometry_types".to_string(), serde_json::json!(final_types));
+    if let Some(b) = final_bbox {
+        col_obj.insert("bbox".to_string(), serde_json::json!(b));
+    }
+    if let Some(crs) = &geo.crs {
+        col_obj.insert("crs".to_string(), crs.clone());
+    }
+    if let Some(edges) = &geo.edges {
+        col_obj.insert("edges".to_string(), serde_json::json!(edges));
+    }
+
+    let mut cols_map = serde_json::Map::new();
+    cols_map.insert(geo.column.clone(), serde_json::Value::Object(col_obj));
+
+    let geo_doc = serde_json::json!({
+        "version": "1.1.0",
+        "primary_column": geo.column,
+        "columns": cols_map,
+    });
+    let geo_json = serde_json::to_string(&geo_doc).map_err(|e| e.to_string())?;
+    Ok(KeyValueMetadata::from_static(vec![(
+        "geo".to_string(),
+        geo_json,
+    )]))
+}
+
+/// Reads only the Parquet file footer and returns the raw GeoParquet `"geo"` JSON string
+/// (or `None` if the file has no `"geo"` key-value metadata). Zero row-group reads.
+pub fn read_geoparquet_meta(path: &str) -> Result<Option<String>, String> {
+    let file = File::open(path).map_err(|e| format!("failed to open parquet '{path}': {e}"))?;
+    let mut reader = ParquetReader::new(file);
+    let meta = reader.get_metadata().map_err(|e| e.to_string())?;
+    let Some(kv_list) = meta.key_value_metadata() else {
+        return Ok(None);
+    };
+    for kv in kv_list {
+        if kv.key == "geo" {
+            return Ok(kv.value.clone());
+        }
+    }
+    Ok(None)
 }
 
 #[derive(Debug, Serialize)]
@@ -202,6 +315,10 @@ pub fn write_parquet(
     opts: &WriteParquetOpts,
 ) -> Result<(), String> {
     let compression = parse_parquet_compression(opts)?;
+    let kv_meta = match &opts.geo {
+        Some(geo) => Some(build_geoparquet_kv(geo, Some(df))?),
+        None => None,
+    };
     let file = File::create(path).map_err(|e| format!("failed to create parquet '{path}': {e}"))?;
     let mut writer = ParquetWriter::new(file).with_compression(compression);
     if let Some(rgs) = opts.row_group_size {
@@ -215,6 +332,9 @@ pub fn write_parquet(
             return Err("dataPageSize must be >= 1".to_string());
         }
         writer = writer.with_data_page_size(Some(dps));
+    }
+    if let Some(kv) = kv_meta {
+        writer = writer.with_key_value_metadata(Some(kv));
     }
     writer.finish(df).map(|_| ()).map_err(|e| e.to_string())
 }
@@ -381,10 +501,15 @@ pub fn sink_parquet(lf: LazyFrame, path: &str, opts: &WriteParquetOpts) -> Resul
     if opts.data_page_size == Some(0) {
         return Err("dataPageSize must be >= 1".to_string());
     }
+    let key_value_metadata = match &opts.geo {
+        Some(geo) => Some(build_geoparquet_kv(geo, None)?),
+        None => None,
+    };
     let write_opts = ParquetWriteOptions {
         compression,
         row_group_size: opts.row_group_size,
         data_page_size: opts.data_page_size,
+        key_value_metadata,
         ..Default::default()
     };
     let dest = SinkDestination::File {
